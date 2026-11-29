@@ -169,6 +169,11 @@ class ViewManager extends EventEmitter {
         // the expert-rule engine, element picker, etc.) never runs inside
         // a site's own iframes, only its outer page.
         nodeIntegrationInSubFrames: true,
+        // On by default: every load (a periodic reload, waking a hibernated
+        // tab) gives that view keyboard focus — even a hidden one — so the
+        // tab the user is typing in loses it (Instagram: "you are no longer
+        // present"). Focus is given on purpose instead (focusActive).
+        focusOnNavigation: false,
         backgroundThrottling,
         spellcheck: !!this.store.getState().settings.spellcheck,
         additionalArguments: [`--link-id=${id}`],
@@ -496,6 +501,9 @@ class ViewManager extends EventEmitter {
     }
     this.mainWindow.contentView.addChildView(view);
     view.setVisible(true);
+    // Re-attaching takes keyboard focus away from the page (a text field the
+    // user was typing in loses it) and never gives it back on its own.
+    this.focusActive();
   }
 
   // The width the sidebar has when it is showing (narrow when collapsed).
@@ -853,6 +861,9 @@ class ViewManager extends EventEmitter {
     let target = url;
     if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(target)) target = `https://${target}`;
     view.webContents.loadURL(target);
+    // Like a browser after Enter in the address bar (no longer automatic,
+    // see focusOnNavigation).
+    if (id === this.activeId) this.focusActive();
     return true;
   }
 

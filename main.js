@@ -201,7 +201,10 @@ if (!gotLock) {
     // Self-heal a stuck-input state (see ViewManager.kickActiveView) every
     // time the window regains focus, instead of requiring a full
     // close-to-tray-and-reopen to unstick clicks.
-    mainWindow.on('focus', () => viewManager.kickActiveView());
+    // Soft: a full kick hides the page for a moment and takes keyboard focus
+    // away, so chat sites (Instagram: "you are no longer present") think the
+    // user left every time they come back to the window.
+    mainWindow.on('focus', () => viewManager.kickActiveView({ soft: true }));
 
     mainWindow.on('close', (event) => {
       if (ctx.isQuitting) return;

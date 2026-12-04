@@ -70,22 +70,19 @@ function showLinkContextMenu({ linkId, store, viewManager, mainWindow, sendToShe
       label: 'Delete…',
       click: async () => {
         const { settings } = store.getState();
-        let deleteData = false;
         if (settings.confirmDelete) {
           const result = await confirmDialog(mainWindow, {
             title: 'Delete link',
             message: `Delete "${link.name}"?`,
-            detail: 'This removes it from My Apps.',
-            checkboxLabel: 'Also delete saved login data (sign out)',
+            detail: 'This removes it from My Apps, with its saved login and site data.',
           });
           if (result.response !== 1) return;
-          deleteData = !!result.checkboxChecked;
         }
         if (viewManager.isLoaded(linkId)) viewManager.hibernate(linkId);
-        if (deleteData) {
-          await viewManager.clearData(linkId);
-          favicon.removeCachedFavicon(linkId);
-        }
+        // A deleted link's data can never be used again, so always remove it.
+        // The folder itself is deleted on the next start (store.deleteLink).
+        await viewManager.clearData(linkId);
+        favicon.removeCachedFavicon(linkId);
         store.deleteLink(linkId);
       },
     },

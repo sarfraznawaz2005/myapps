@@ -464,9 +464,8 @@ export function openLinkDialog(link) {
 
   if (link) {
     document.getElementById('lk-delete').addEventListener('click', async () => {
-      if (!confirm(`Delete "${link.name}"?`)) return;
-      const deleteData = confirm('Also delete saved login data (sign out)?');
-      await window.myApps.invoke('link:delete', link.id, { deleteData });
+      if (!confirm(`Delete "${link.name}"? Its saved login and site data are deleted too.`)) return;
+      await window.myApps.invoke('link:delete', link.id, { deleteData: true });
       close();
     });
   }

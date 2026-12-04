@@ -18,6 +18,7 @@ const { applyDnsSettings } = require('./dns');
 const proxy = require('./proxy');
 const downloads = require('./downloads');
 const pageOutput = require('./pageOutput');
+const storageCleanup = require('./storageCleanup');
 const { hostOf } = require('./viewManager');
 const { applyTitleBarTheme } = require('./window');
 
@@ -651,6 +652,27 @@ function initIpc(ctx) {
     vaultApi.mergeImported(prepared.payload);
     tray.refreshMenu();
     return state;
+  });
+
+  // Disk cleanup (Settings > Data). Removes only caches and the folders of
+  // deleted links — never cookies, site data or permissions. See storageCleanup.js.
+  let cleaning = null;
+  handle(CH.STORAGE_SCAN, () => {
+    const st = store.getState();
+    return storageCleanup.scan(app.getPath('userData'), st.links, st.pendingPartitionCleanup);
+  });
+  handle(CH.STORAGE_CLEAN, () => {
+    if (!cleaning) {
+      const st = store.getState();
+      cleaning = storageCleanup.cleanup({
+        userData: app.getPath('userData'),
+        links: st.links,
+        pending: st.pendingPartitionCleanup,
+        getSession: (partition) => session.fromPartition(partition),
+        defaultSession: session.defaultSession,
+      }).finally(() => { cleaning = null; });
+    }
+    return cleaning;
   });
 
   // Proxy settings changed (global or per link): update every link session

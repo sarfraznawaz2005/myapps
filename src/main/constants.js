@@ -65,6 +65,8 @@ const CH = {
   SETTINGS_UPDATE: 'settings:update',
   SETTINGS_EXPORT: 'settings:export',
   SETTINGS_IMPORT: 'settings:import',
+  STORAGE_SCAN: 'storage:scan',
+  STORAGE_CLEAN: 'storage:clean',
 
   DND_SET: 'dnd:set',
 

@@ -73,7 +73,14 @@ function defaultState() {
     commands: [],
     notes: {}, // exact page URL -> { text, updatedAt }
     customCss: {}, // domain (no "www.") -> { css, updatedAt }, applied to every page on that domain
+    // Partitions of deleted links. Their folders are removed on the next
+    // start, before any session exists (see storageCleanup.removePending).
+    pendingPartitionCleanup: [],
   };
+}
+
+function cleanPending(value) {
+  return Array.isArray(value) ? value.filter((p) => typeof p === 'string') : [];
 }
 
 function cleanCustomCss(value) {
@@ -233,6 +240,7 @@ class Store {
       parsed.commands = Array.isArray(parsed.commands) ? parsed.commands : [];
       parsed.notes = parsed.notes && typeof parsed.notes === 'object' && !Array.isArray(parsed.notes) ? parsed.notes : {};
       parsed.customCss = cleanCustomCss(parsed.customCss);
+      parsed.pendingPartitionCleanup = cleanPending(parsed.pendingPartitionCleanup);
       this.state = parsed;
     } catch (err) {
       // Corrupt file: preserve it for forensics, fall back to defaults.
@@ -361,8 +369,20 @@ class Store {
     if (idx === -1) return null;
     const [removed] = this.state.links.splice(idx, 1);
     if (this.state.ui.lastActiveLinkId === id) this.state.ui.lastActiveLinkId = null;
+    this._queuePartitionCleanup([removed]);
     this.save();
     return removed;
+  }
+
+  // Remember the session folders of removed links so the next start can
+  // delete them. A partition another link still uses is never queued.
+  _queuePartitionCleanup(removedLinks) {
+    const inUse = new Set(this.state.links.map((l) => l.partition));
+    const list = cleanPending(this.state.pendingPartitionCleanup).filter((p) => !inUse.has(p));
+    for (const l of removedLinks) {
+      if (l && l.partition && !inUse.has(l.partition) && !list.includes(l.partition)) list.push(l.partition);
+    }
+    this.state.pendingPartitionCleanup = list;
   }
 
   reorderLinks(orderedIds, groupId) {
@@ -407,7 +427,9 @@ class Store {
     if (idx === -1) return null;
     const [removed] = this.state.groups.splice(idx, 1);
     if (deleteLinks) {
+      const gone = this.state.links.filter((l) => l.groupId === id);
       this.state.links = this.state.links.filter((l) => l.groupId !== id);
+      this._queuePartitionCleanup(gone);
     } else {
       this.state.links.forEach((l) => { if (l.groupId === id) l.groupId = null; });
     }
@@ -452,7 +474,12 @@ class Store {
     parsed.commands = Array.isArray(parsed.commands) ? parsed.commands : [];
     parsed.notes = parsed.notes && typeof parsed.notes === 'object' && !Array.isArray(parsed.notes) ? parsed.notes : {};
     parsed.customCss = cleanCustomCss(parsed.customCss);
+    // The pending list belongs to this PC, not to the file: keep ours, add
+    // the links the import drops, and never remove a link the import brings back.
+    const oldLinks = this.state.links;
+    parsed.pendingPartitionCleanup = cleanPending(this.state.pendingPartitionCleanup);
     this.state = parsed;
+    this._queuePartitionCleanup(oldLinks);
     this.saveImmediate();
     return this.state;
   }

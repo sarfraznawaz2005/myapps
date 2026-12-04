@@ -16,7 +16,7 @@ const INVOKE_CHANNELS = new Set([
   'userscript:create', 'userscript:update', 'userscript:delete',
   'command:create', 'command:update', 'command:delete',
   'note:set', 'css:set',
-  'settings:update', 'settings:export', 'settings:import',
+  'settings:update', 'settings:export', 'settings:import', 'storage:scan', 'storage:clean',
   'dnd:set',
   'downloads:list', 'downloads:act', 'downloads:clear',
   'page:screenshot', 'page:print', 'page:pdf',

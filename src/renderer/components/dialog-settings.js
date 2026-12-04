@@ -511,10 +511,58 @@ function dataSection() {
       <input type="file" id="st-import-file" accept="application/json" style="display:none;" />
     </div>
     <div class="settings-section">
+      <h3>Free up disk space</h3>
+      <div class="hint" style="margin-bottom:8px;">Removes only temporary files that websites download again by themselves (cached pages, pictures and scripts), and the data of links you deleted. You stay signed in. Cookies, saved site data and site permissions are kept.</div>
+      <div class="hint" id="st-clean-info" style="margin-bottom:8px;">Checking size…</div>
+      <button class="btn" id="st-clean" disabled>Clean up</button>
+    </div>
+    <div class="settings-section">
       <h3>Storage</h3>
       <div class="hint">Dev and packaged builds use different data folders (zip target, no installer) — see the README.</div>
     </div>
   `;
+}
+
+function formatBytes(n) {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
+  if (n >= 1e6) return `${Math.round(n / 1e6)} MB`;
+  return `${Math.round(n / 1e3)} KB`;
+}
+
+function cleanupText(r) {
+  const lines = [`Cached files: ${formatBytes(r.cacheBytes)}`];
+  if (r.leftoverCount) lines.push(`Data of ${r.leftoverCount} deleted link(s): ${formatBytes(r.leftoverBytes)}`);
+  lines.push(`<b>Total you can free: ${formatBytes(r.totalBytes)}</b>`);
+  if (r.waitingCount) lines.push(`Data of ${r.waitingCount} link(s) deleted since My Apps started is removed when My Apps starts again.`);
+  return lines.join('<br>');
+}
+
+function wireCleanup(btn, info) {
+  const refresh = async () => {
+    info.textContent = 'Checking size…';
+    btn.disabled = true;
+    try {
+      const r = await window.myApps.invoke('storage:scan');
+      if (!info.isConnected) return;
+      info.innerHTML = cleanupText(r);
+      btn.disabled = r.totalBytes <= 0;
+    } catch (_e) {
+      if (info.isConnected) info.textContent = 'Could not check the size.';
+    }
+  };
+  btn.addEventListener('click', async () => {
+    if (!confirm('Remove cached files and the data of deleted links? You stay signed in to all your links.')) return;
+    btn.disabled = true;
+    info.textContent = 'Cleaning up…';
+    try {
+      const res = await window.myApps.invoke('storage:clean');
+      showToast({ type: 'success', message: `Freed ${formatBytes(res.freedBytes)}.` });
+    } catch (_e) {
+      showToast({ type: 'error', message: 'Cleanup failed.' });
+    }
+    if (info.isConnected) refresh();
+  });
+  refresh();
 }
 
 let updateState = null;
@@ -815,6 +863,9 @@ function wireSection(s) {
     const defHib = document.getElementById('st-default-hib');
     if (defHib) defHib.value = s.defaultHibernate;
   }
+
+  const cleanBtn = document.getElementById('st-clean');
+  if (cleanBtn) wireCleanup(cleanBtn, document.getElementById('st-clean-info'));
 
   const exportBtn = document.getElementById('st-export');
   if (exportBtn) {

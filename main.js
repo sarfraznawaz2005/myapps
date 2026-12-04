@@ -27,6 +27,7 @@ const { applyDnsSettings } = require('./src/main/dns');
 const downloads = require('./src/main/downloads');
 const { startUpdateChecks, stopUpdateChecks } = require('./src/main/updater');
 const { CH } = require('./src/main/constants');
+const { removePending } = require('./src/main/storageCleanup');
 
 // Must be called before whenReady(), and must match build.appId in
 // package.json, or packaged Windows notifications show as "electron.app.Electron".
@@ -132,6 +133,16 @@ if (!gotLock) {
     const store = new Store();
     store.load();
     ctx.store = store;
+
+    // Delete the session folders of links removed in the last run. Must run
+    // before any link session is created, while no file in them is in use.
+    {
+      const state = store.getState();
+      if (state.pendingPartitionCleanup.length) {
+        state.pendingPartitionCleanup = removePending(app.getPath('userData'), state.pendingPartitionCleanup, state.links);
+        store.save();
+      }
+    }
 
     applyDnsSettings(store.getState().settings);
 

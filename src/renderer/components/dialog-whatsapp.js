@@ -19,7 +19,7 @@ const GROUPS = [
     ['resizableSidebar', 'Make sidebar resizable', 'Drag the right edge of the chat list to change its width. Double-click the edge to reset. The width is remembered.'],
   ] },
   { title: 'Notifications', items: [
-    ['notifyOnline', 'Notify when a contact comes online', 'Desktop notification for the contacts listed below.'],
+    ['notifyOnline', 'Notify when a contact comes online', 'Desktop notification for the contacts listed below. WhatsApp only reports this while you are online, so when WhatsApp is in the background you show online for a few seconds once a minute to check. Alerts can come up to a minute late. Does not work with invisible mode.'],
   ] },
 ];
 

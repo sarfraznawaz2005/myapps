@@ -243,22 +243,33 @@
     try { return window.require(name); } catch (e) { return null; }
   }
 
-  function moduleNames() {
+  function moduleMap() {
     try {
       var dbg = req('__debug');
-      return dbg && dbg.modulesMap ? Object.keys(dbg.modulesMap) : [];
-    } catch (e) { return []; }
+      return dbg && dbg.modulesMap ? dbg.modulesMap : {};
+    } catch (e) { return {}; }
+  }
+
+  // Only modules WhatsApp has already loaded. Requiring one that is not ready
+  // makes WhatsApp log errors ("unresolved dependencies") and can start
+  // parts of the app early. A module that is not loaded yet is found on a retry.
+  function isLoaded(map, name) {
+    var m = map[name];
+    return !!(m && m.factoryFinished && !m.hasError);
+  }
+  function reqLoaded(name) {
+    return isLoaded(moduleMap(), name) ? req(name) : null;
   }
 
   var found = {};
-  // Looks only at modules whose NAME matches `hint`, then keeps the first whose
-  // exports pass `test`. Requiring every module would be slow and could start
-  // parts of the app that were never loaded.
+  // Looks only at loaded modules whose NAME matches `hint`, then keeps the
+  // first whose exports pass `test`.
   function findModule(key, hint, test) {
     if (found[key]) return found[key];
-    var names = moduleNames();
+    var map = moduleMap();
+    var names = Object.keys(map);
     for (var i = 0; i < names.length; i++) {
-      if (!hint.test(names[i])) continue;
+      if (!hint.test(names[i]) || !isLoaded(map, names[i])) continue;
       var mod = req(names[i]);
       var ok = false;
       try { ok = !!(mod && test(mod)); } catch (e) { ok = false; }
@@ -267,15 +278,28 @@
     return null;
   }
 
+  // "I am online" / "I am offline". Returns { obj, avail, unavail }: the
+  // object and the names of its two functions (the names changed over time).
   var findPresenceFns = function () {
-    return findModule('presenceFns', /Presence/i, function (m) {
-      return typeof m.sendPresenceAvailable === 'function' && typeof m.sendPresenceUnavailable === 'function';
-    }) || (function () {
-      var m = findModule('presenceFns2', /Presence/i, function (x) {
+    var m = reqLoaded('WAWebContactPresenceBridge'); // current versions
+    if (m && typeof m.setPresenceAvailable === 'function' && typeof m.setPresenceUnavailable === 'function') {
+      return { obj: m, avail: 'setPresenceAvailable', unavail: 'setPresenceUnavailable' };
+    }
+    m = findModule('presenceFns', /Presence/i, function (x) {
+      return typeof x.sendPresenceAvailable === 'function' && typeof x.sendPresenceUnavailable === 'function';
+    });
+    if (!m) {
+      var c = findModule('presenceFns2', /Presence/i, function (x) {
         return x.ChatPresence && typeof x.ChatPresence.sendPresenceAvailable === 'function';
       });
-      return m ? m.ChatPresence : null;
-    })();
+      m = c ? c.ChatPresence : null;
+    }
+    return m ? { obj: m, avail: 'sendPresenceAvailable', unavail: 'sendPresenceUnavailable' } : null;
+  };
+  // Asks WhatsApp to send us a contact's online state (takes a wid object).
+  var findPresenceSubscribe = function () {
+    var m = reqLoaded('WAWebContactPresenceBridge');
+    return m && typeof m.subscribeUserPresence === 'function' ? m.subscribeUserPresence : null;
   };
   // Where WhatsApp keeps "mark this status as read": a module that exports
   // sendReadStatus itself (current versions), or a status model class with
@@ -294,10 +318,24 @@
     });
     return m ? m.default : null;
   };
+  // WhatsApp's lists of messages, contacts and online states. Current
+  // versions keep each in its own module; older ones had one WAWebCollections.
+  // (Looking through every "Collection"/"Store" module instead made WhatsApp
+  // log errors, so only these exact names are used.)
   var findCollections = function () {
-    return findModule('collections', /Collection|Store/i, function (m) {
-      return m.Msg && typeof m.Msg.on === 'function';
-    });
+    if (found.collections) return found.collections;
+    var cols = null;
+    var msg = reqLoaded('WAWebMsgCollection');
+    if (msg && msg.MsgCollection) {
+      var pres = reqLoaded('WAWebPresenceCollection');
+      var con = reqLoaded('WAWebContactCollection');
+      cols = { Msg: msg.MsgCollection, Presence: pres && pres.PresenceCollection, Contact: con && con.ContactCollection };
+    } else {
+      cols = reqLoaded('WAWebCollections');
+    }
+    if (!cols || !cols.Msg || typeof cols.Msg.on !== 'function') return null;
+    if (cols.Presence && cols.Contact) found.collections = cols; // keep it only once complete
+    return cols;
   };
 
   // ---------------------------------------------------------------------
@@ -326,6 +364,14 @@
     return false;
   }
   function resolved() { return Promise.resolve(); }
+  // The real function, even while it is patched.
+  function original(obj, key) {
+    for (var i = 0; i < originals.length; i++) {
+      if (originals[i].obj === obj && originals[i].key === key) return originals[i].fn;
+    }
+    return obj[key];
+  }
+  function quiet(p) { if (p && typeof p.catch === 'function') p.catch(function () { /* ignore */ }); }
 
   // ---------------------------------------------------------------------
   // Hide online status
@@ -335,21 +381,21 @@
     var fns = findPresenceFns();
     if (settings.hideOnline) {
       if (!fns) { status.hideOnline = 'missing'; return; }
-      status.hideOnline = patch(fns, 'sendPresenceAvailable', resolved) ? 'ok' : 'missing';
+      status.hideOnline = patch(fns.obj, fns.avail, resolved) ? 'ok' : 'missing';
       // Say "offline" now, and again now and then in case WhatsApp announced
       // itself some other way (e.g. after the window regained focus).
-      try { fns.sendPresenceUnavailable(); } catch (e) { /* ignore */ }
+      try { quiet(fns.obj[fns.unavail]()); } catch (e) { /* ignore */ }
       if (!onlineTimer) {
         onlineTimer = setInterval(function () {
-          try { fns.sendPresenceUnavailable(); } catch (e) { /* ignore */ }
+          try { quiet(fns.obj[fns.unavail]()); } catch (e) { /* ignore */ }
         }, 5000);
       }
     } else {
       if (onlineTimer) { clearInterval(onlineTimer); onlineTimer = null; }
       // Announce "available" again only if we had been hiding it; otherwise
       // every unrelated settings change would flip the user to online.
-      if (fns && unpatch(fns, 'sendPresenceAvailable')) {
-        try { fns.sendPresenceAvailable(); } catch (e) { /* ignore */ }
+      if (fns && unpatch(fns.obj, fns.avail)) {
+        try { quiet(fns.obj[fns.avail]()); } catch (e) { /* ignore */ }
       }
       delete status.hideOnline;
     }
@@ -480,97 +526,176 @@
   }
 
   // ---------------------------------------------------------------------
-  // Online notifications for contacts the user picked
+  // Online notifications for contacts the user picked.
+  //
+  // WhatsApp only sends a contact's online state to a device that is online
+  // itself. While WhatsApp is open and focused it is online anyway, so changes
+  // come in live. In the background WhatsApp says "offline", so once a
+  // minute we say "online" for a few seconds, ask for the contacts' states,
+  // then say "offline" again. Invisible mode wins: then there is no check.
   // ---------------------------------------------------------------------
-  var POLL_MS = 5000;
-  var onlinePoll = null;
-  var wasOnline = new Map(); // contact id -> last seen online state
-  var subscribed = new Set();
+  var CHECK_MS = 60000;  // how often to check while WhatsApp is in the background
+  var LISTEN_MS = 15000; // how long we stay online for one check (answers took up to ~7s in tests)
+  var checkTimer = null;
+  var listenTimer = null;
+  var checking = false; // a check is running (going online, then listening)
+  var presenceListener = null;
+  var targets = new Map();   // presence id -> label for the notification
+  var wasOnline = new Map(); // presence id -> last known online state
   var notifySeq = 0;
 
   function contactLabel(c) {
     return c && (c.formattedName || c.name || c.pushname || c.shortName) || '';
   }
 
-  // A typed entry is either a phone number or (part of) a contact name.
-  function resolveContacts(cols, entries) {
-    var ids = [];
+  function activeHere() {
+    return document.hasFocus() && document.visibilityState === 'visible';
+  }
+
+  // Online states come under the contact's "lid" id, not the phone number id.
+  function toLid(wid) {
+    if (!wid) return null;
+    if (wid.server === 'lid') return wid;
+    var api = reqLoaded('WAWebApiContact');
+    try { return api && typeof api.getCurrentLid === 'function' ? api.getCurrentLid(wid) || null : null; } catch (e) { return null; }
+  }
+
+  function makeWid(serialized) {
+    var f = reqLoaded('WAWebWidFactory');
+    try { return f && typeof f.createWid === 'function' ? f.createWid(serialized) : null; } catch (e) { return null; }
+  }
+
+  // A typed entry is either a phone number or a contact name. A name takes
+  // every contact with exactly that name (WhatsApp often keeps one under
+  // the phone number and one under the lid); with no exact match, the first
+  // contact whose name contains it.
+  function resolveTargets(cols) {
+    var out = new Map();
     var contacts = [];
-    try { contacts = cols.Contact && cols.Contact.getModelsArray ? cols.Contact.getModelsArray() : []; } catch (e) { contacts = []; }
-    entries.forEach(function (entry) {
+    try { contacts = cols.Contact.getModelsArray(); } catch (e) { contacts = []; }
+    function add(wid, label) {
+      var lid = toLid(wid);
+      if (lid && !out.has(lid.toString())) out.set(lid.toString(), { wid: lid, label: label });
+    }
+    settings.notifyContacts.forEach(function (entry) {
       var text = String(entry).trim();
       if (!text) return;
       if (/^[+\d\s()-]{7,}$/.test(text)) {
-        ids.push(text.replace(/\D/g, '') + '@c.us');
+        var digits = text.replace(/\D/g, '');
+        var c = null;
+        try { c = cols.Contact.get(digits + '@c.us'); } catch (e) { c = null; }
+        add(c ? c.id : makeWid(digits + '@c.us'), contactLabel(c) || text);
         return;
       }
       var lower = text.toLowerCase();
-      var exact = null;
+      var exact = [];
       var partial = null;
       contacts.forEach(function (c) {
         var names = [c.name, c.pushname, c.formattedName, c.shortName].filter(Boolean).map(function (n) { return String(n).toLowerCase(); });
-        if (names.indexOf(lower) !== -1) exact = exact || c;
-        else if (names.some(function (n) { return n.indexOf(lower) !== -1; })) partial = partial || c;
+        if (names.indexOf(lower) !== -1) exact.push(c);
+        else if (!partial && names.some(function (n) { return n.indexOf(lower) !== -1; })) partial = c;
       });
-      var hit = exact || partial;
-      if (hit && hit.id && hit.id._serialized) ids.push(hit.id._serialized);
+      (exact.length ? exact : partial ? [partial] : []).forEach(function (c) {
+        if (c.id && c.id.server !== 'g.us') add(c.id, contactLabel(c) || text);
+      });
     });
-    return ids;
+    return out;
   }
 
-  function presenceFor(cols, id) {
-    var store = cols.Presence;
-    if (!store) return null;
-    try {
-      return (store.get && store.get(id)) || (store.find && store.find(id)) || null;
-    } catch (e) { return null; }
+  function onPresenceChange(model) {
+    if (!model || !model.id) return;
+    var id = model.id.toString();
+    var target = targets.get(id);
+    if (!target || !model.hasData) return; // no real answer from WhatsApp yet
+    var online = !!model.isOnline;
+    var before = wasOnline.get(id);
+    wasOnline.set(id, online);
+    if (online && before === false) {
+      try {
+        bridge.notify({
+          notificationId: 'wa-online-' + (++notifySeq) + '-' + Date.now(),
+          title: target.label + ' is online',
+          options: { body: 'Seen online on WhatsApp', tag: 'wa-online-' + target.label }
+        });
+      } catch (e) { /* bridge unavailable */ }
+    }
   }
 
-  function pollOnline() {
+  function goOffline() {
+    var fns = findPresenceFns();
+    if (fns && !activeHere()) {
+      try { quiet(fns.obj[fns.unavail]()); } catch (e) { /* ignore */ }
+    }
+  }
+
+  function runCheck() {
     var cols = findCollections();
-    if (!cols || !cols.Presence) { status.notifyOnline = 'missing'; return; }
-    status.notifyOnline = 'ok';
-    var ids = resolveContacts(cols, settings.notifyContacts);
-    ids.forEach(function (id) {
-      var p = presenceFor(cols, id);
-      if (!p) return;
-      if (!subscribed.has(id)) {
-        subscribed.add(id);
-        // WhatsApp only reports a contact's presence while it is subscribed to it.
-        try { if (typeof p.subscribe === 'function') p.subscribe(); } catch (e) { /* ignore */ }
-      }
-      var online = !!p.isOnline;
-      var before = wasOnline.get(id);
-      wasOnline.set(id, online);
-      if (before === false && online) {
-        var contact = null;
-        try { contact = cols.Contact && cols.Contact.get ? cols.Contact.get(id) : null; } catch (e) { contact = null; }
-        var name = contactLabel(contact) || id.split('@')[0];
-        try {
-          bridge.notify({
-            notificationId: 'wa-online-' + (++notifySeq) + '-' + Date.now(),
-            title: name + ' is online',
-            options: { body: 'Seen online on WhatsApp', tag: 'wa-online-' + id }
-          });
-        } catch (e) { /* bridge unavailable */ }
-      }
+    var fns = findPresenceFns();
+    var subscribe = findPresenceSubscribe();
+    if (!cols || !cols.Presence || !cols.Contact || !fns || !subscribe) return;
+    targets = resolveTargets(cols);
+    if (!targets.size || checking) return;
+    var here = activeHere();
+    if (!here && settings.hideOnline) return;
+    // WhatsApp ignores the request until "online" has gone through, and the
+    // answers take a few seconds. The listener reports them as they come;
+    // the last pass catches any that changed without an event.
+    checking = true;
+    var goneOnline = here ? Promise.resolve() : new Promise(function (resolve) {
+      try { Promise.resolve(original(fns.obj, fns.avail).call(fns.obj)).then(resolve, resolve); } catch (e) { resolve(); }
     });
+    goneOnline.then(function () {
+      if (!presenceListener) { checking = false; if (!here) goOffline(); return; } // switched off meanwhile
+      targets.forEach(function (t, id) {
+        if (!wasOnline.has(id)) wasOnline.set(id, false);
+        try { quiet(subscribe(t.wid)); } catch (e) { /* ignore */ }
+      });
+      listenTimer = setTimeout(function () {
+        listenTimer = null;
+        checking = false;
+        targets.forEach(function (_t, id) {
+          try { onPresenceChange(cols.Presence.get(id)); } catch (e) { /* ignore */ }
+        });
+        if (!here) goOffline();
+      }, LISTEN_MS);
+    });
+  }
+
+  function stopNotifyOnline() {
+    if (checkTimer) { clearInterval(checkTimer); checkTimer = null; }
+    if (listenTimer) { clearTimeout(listenTimer); listenTimer = null; goOffline(); }
+    checking = false;
+    var cols = found.collections;
+    if (presenceListener && cols && cols.Presence) {
+      try { cols.Presence.off('change', presenceListener); } catch (e) { /* ignore */ }
+    }
+    presenceListener = null;
+    targets = new Map();
+    wasOnline.clear();
   }
 
   function applyNotifyOnline() {
-    if (settings.notifyOnline && settings.notifyContacts.length) {
-      if (!onlinePoll) {
-        wasOnline.clear();
-        subscribed.clear();
-        onlinePoll = setInterval(pollOnline, POLL_MS);
-      }
-      pollOnline();
-    } else {
-      if (onlinePoll) { clearInterval(onlinePoll); onlinePoll = null; }
-      wasOnline.clear();
-      subscribed.clear();
+    if (!settings.notifyOnline || !settings.notifyContacts.length) {
+      stopNotifyOnline();
       if (settings.notifyOnline) status.notifyOnline = 'ok'; // on, but nobody picked yet
       else delete status.notifyOnline;
+      return;
+    }
+    var cols = findCollections();
+    if (!cols || !cols.Presence || !cols.Contact || !findPresenceFns() || !findPresenceSubscribe()) {
+      status.notifyOnline = 'missing';
+      return;
+    }
+    status.notifyOnline = 'ok';
+    if (!presenceListener) {
+      presenceListener = onPresenceChange;
+      try { cols.Presence.on('change', presenceListener); } catch (e) { presenceListener = null; status.notifyOnline = 'missing'; return; }
+    }
+    if (!checkTimer) {
+      checkTimer = setInterval(runCheck, CHECK_MS);
+      runCheck();
+    } else {
+      targets = resolveTargets(cols); // the list may have changed
     }
   }
 

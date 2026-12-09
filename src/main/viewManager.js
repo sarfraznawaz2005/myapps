@@ -4,6 +4,7 @@ const path = require('path');
 const { EventEmitter } = require('events');
 const { WebContentsView, BrowserWindow, shell } = require('electron');
 const { getLinkSession } = require('./sessions');
+const { matchChromeVersion } = require('./userAgent');
 const { proxyReady } = require('./proxy');
 const { attachEditContextMenu, wirePopupSessions } = require('./editContextMenu');
 const { TOOLBAR_HEIGHT, SIDEBAR_COLLAPSED_WIDTH } = require('./constants');
@@ -44,7 +45,7 @@ function userAgentFor(link, sessionUserAgent, chromeVersion) {
     const major = String(chromeVersion || '').split('.')[0] || '120';
     return `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Mobile Safari/537.36`;
   }
-  const custom = link && link.userAgent && link.userAgent.trim();
+  const custom = link && link.userAgent && matchChromeVersion(link.userAgent, chromeVersion);
   return custom || sessionUserAgent;
 }
 
@@ -924,6 +925,18 @@ class ViewManager extends EventEmitter {
     const desiredThrottle = !(link.hibernate && link.hibernate.keepAwake);
     try { view.webContents.setBackgroundThrottling(desiredThrottle); } catch (_e) { /* ignore */ }
     try { view.webContents.setZoomFactor(link.zoom || 1); } catch (_e) { /* ignore */ }
+  }
+
+  // The Edit dialog changed the link's user-agent: set it on the session and
+  // the page, then reload (a user-agent only applies to new requests).
+  async applyUserAgent(id) {
+    const link = this._link(id);
+    if (!link) return;
+    getLinkSession(link, this.store);
+    const view = this.views.get(id);
+    if (!view || view.webContents.isDestroyed()) return;
+    await this._applyViewMode(id);
+    if (!view.webContents.isDestroyed()) view.webContents.reload();
   }
 
   destroyAll() {

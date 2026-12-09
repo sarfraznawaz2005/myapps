@@ -11,6 +11,7 @@ const { getFlattenedLinkOrder } = require('../src/main/shortcuts');
 const { defaultLinkFields, defaultSettings } = require('../src/main/store');
 const { buildLinkRuleConfig, cleanKeywords, cleanWhatsapp, whatsappChatUrl } = require('../src/main/ipc');
 const { ViewManager, userAgentFor, clientHintsFor } = require('../src/main/viewManager');
+const { matchChromeVersion } = require('../src/main/userAgent');
 const { PeriodicReloadController, periodMs } = require('../src/main/periodicReload');
 const { HibernationController } = require('../src/main/hibernation');
 const { NotificationsController } = require('../src/main/notifications');
@@ -197,6 +198,19 @@ describe('desktop / mobile view', () => {
     assert.equal(userAgentFor({ viewMode: 'desktop', userAgent: '  MyCustom/1.0 ' }, SESSION_UA, '152.0.1'), 'MyCustom/1.0');
     assert.equal(userAgentFor({ viewMode: 'desktop', userAgent: null }, SESSION_UA, '152.0.1'), SESSION_UA);
     assert.equal(userAgentFor({ userAgent: '' }, SESSION_UA, '152.0.1'), SESSION_UA);
+  });
+
+  test('a custom user-agent gets the real engine Chrome version', () => {
+    const ua154 = SESSION_UA.replace('Chrome/152.0.0.0', 'Chrome/154.0.0.0');
+    assert.equal(userAgentFor({ viewMode: 'desktop', userAgent: ua154 }, SESSION_UA, '152.0.7977.130'), SESSION_UA);
+    assert.equal(matchChromeVersion(ua154, '152.0.7977.130'), SESSION_UA);
+    assert.equal(matchChromeVersion('X Chrome/140.0.7000.1 Safari/537.36 Edg/140.0.1.2', '152.0.1'), 'X Chrome/152.0.0.0 Safari/537.36 Edg/152.0.0.0');
+    // Non-Chrome user-agents, blanks and a missing engine version are left alone.
+    const ff = 'Mozilla/5.0 (Windows NT 10.0; rv:140.0) Gecko/20100101 Firefox/140.0';
+    assert.equal(matchChromeVersion(ff, '152.0.1'), ff);
+    assert.equal(matchChromeVersion('  ', '152.0.1'), null);
+    assert.equal(matchChromeVersion(' A Chrome/154.0.0.0 ', undefined), 'A Chrome/154.0.0.0');
+    assert.equal(matchChromeVersion(null, '152.0.1'), null);
   });
 
   test('mobile is an Android Chrome user-agent that matches the engine version, whatever the custom one', () => {

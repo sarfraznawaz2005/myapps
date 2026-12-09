@@ -5,6 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { app } = require('electron');
 const { STORE_VERSION } = require('./constants');
+const { matchChromeVersion } = require('./userAgent');
 
 function genId() {
   return crypto.randomUUID();
@@ -85,6 +86,15 @@ function cleanPending(value) {
 
 function cleanCustomCss(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+}
+
+// A custom user-agent is saved with the real engine's Chrome version (see
+// userAgent.js). Outside Electron (tests) there is no Chrome version: kept as is.
+function fixLinkUserAgent(link) {
+  if (link && typeof link.userAgent === 'string') {
+    link.userAgent = matchChromeVersion(link.userAgent, process.versions.chrome);
+  }
+  return link;
 }
 
 function defaultLinkFields() {
@@ -235,7 +245,7 @@ class Store {
       parsed.settings = deepMerge(defaultSettings(), parsed.settings || {});
       parsed.ui = deepMerge(defaultUi(), parsed.ui || {});
       parsed.groups = Array.isArray(parsed.groups) ? parsed.groups : [];
-      parsed.links = Array.isArray(parsed.links) ? parsed.links.map((l) => deepMerge(defaultLinkFields(), l)) : [];
+      parsed.links = Array.isArray(parsed.links) ? parsed.links.map((l) => fixLinkUserAgent(deepMerge(defaultLinkFields(), l))) : [];
       parsed.userscripts = Array.isArray(parsed.userscripts) ? parsed.userscripts : [];
       parsed.commands = Array.isArray(parsed.commands) ? parsed.commands : [];
       parsed.notes = parsed.notes && typeof parsed.notes === 'object' && !Array.isArray(parsed.notes) ? parsed.notes : {};
@@ -346,6 +356,7 @@ class Store {
       createdAt: Date.now(),
       lastActiveAt: null,
     };
+    fixLinkUserAgent(link);
     this.state.links.push(link);
     this.save();
     return link;
@@ -359,6 +370,7 @@ class Store {
     merged.id = id;
     merged.partition = existing.partition; // never regenerated
     merged.name = (merged.name || '').trim() || existing.name || 'New link';
+    fixLinkUserAgent(merged);
     this.state.links[idx] = merged;
     this.save();
     return merged;
@@ -469,7 +481,7 @@ class Store {
     parsed.settings = deepMerge(defaultSettings(), parsed.settings || {});
     parsed.ui = deepMerge(defaultUi(), parsed.ui || {});
     parsed.groups = Array.isArray(parsed.groups) ? parsed.groups : [];
-    parsed.links = Array.isArray(parsed.links) ? parsed.links.map((l) => deepMerge(defaultLinkFields(), l)) : [];
+    parsed.links = Array.isArray(parsed.links) ? parsed.links.map((l) => fixLinkUserAgent(deepMerge(defaultLinkFields(), l))) : [];
     parsed.userscripts = Array.isArray(parsed.userscripts) ? parsed.userscripts : [];
     parsed.commands = Array.isArray(parsed.commands) ? parsed.commands : [];
     parsed.notes = parsed.notes && typeof parsed.notes === 'object' && !Array.isArray(parsed.notes) ? parsed.notes : {};

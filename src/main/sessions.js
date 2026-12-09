@@ -5,8 +5,10 @@ const permissionPrompt = require('./permissionPrompt');
 const adblock = require('./adblock');
 const proxy = require('./proxy');
 const downloads = require('./downloads');
+const { matchChromeVersion } = require('./userAgent');
 
 const preparedPartitions = new Set();
+const defaultUserAgents = new Map(); // partition -> its normal (cleaned) user-agent
 
 // Google (and others) block user agents containing "Electron/". Strip that
 // token (and our own app token) from the UA Chromium would otherwise send,
@@ -18,6 +20,11 @@ function cleanedUserAgent(ses) {
     .filter((tok) => !tok.startsWith('Electron/') && !tok.startsWith('MyApps/'))
     .join(' ')
     .trim();
+}
+
+// The link's custom user-agent, with the real engine's Chrome version, or null.
+function customUserAgent(link) {
+  return (link.userAgent && matchChromeVersion(link.userAgent, process.versions.chrome)) || null;
 }
 
 function getLinkSession(link, store) {
@@ -33,7 +40,8 @@ function getLinkSession(link, store) {
   if (!preparedPartitions.has(link.partition)) {
     preparedPartitions.add(link.partition);
     try {
-      ses.setUserAgent(link.userAgent && link.userAgent.trim() ? link.userAgent.trim() : cleanedUserAgent(ses));
+      defaultUserAgents.set(link.partition, cleanedUserAgent(ses));
+      ses.setUserAgent(customUserAgent(link) || defaultUserAgents.get(link.partition));
     } catch (_e) { /* ignore */ }
     downloads.attach(ses, link.id);
 
@@ -92,8 +100,10 @@ function getLinkSession(link, store) {
       if (permission === 'geolocation') return !!liveLink().navigation.allowLocation;
       return false;
     });
-  } else if (link.userAgent && link.userAgent.trim()) {
-    try { ses.setUserAgent(link.userAgent.trim()); } catch (_e) { /* ignore */ }
+  } else {
+    // A cleared custom user-agent goes back to the normal one, without an app restart.
+    const ua = customUserAgent(link) || defaultUserAgents.get(link.partition) || app.userAgentFallback;
+    try { if (ses.getUserAgent() !== ua) ses.setUserAgent(ua); } catch (_e) { /* ignore */ }
   }
   // Re-applied on every call so toggling "Block ads" in the Edit dialog takes
   // effect the next time the link loads, without a restart.

@@ -487,6 +487,8 @@ function initIpc(ctx) {
   handle(CH.LINK_UPDATE, (_event, id, patch) => {
     const wasActive = viewManager.getActiveId() === id;
     patch = cleanProxyPatch(patch);
+    const before = store.getState().links.find((l) => l.id === id);
+    const oldUserAgent = before ? before.userAgent || null : null;
     const link = store.updateLink(id, patch);
     if (link) {
       if (patch && patch.proxy) applyProxyChanges();
@@ -500,6 +502,7 @@ function initIpc(ctx) {
         }
       } else {
         viewManager.updateLinkRuntimeConfig(id);
+        if ((link.userAgent || null) !== oldUserAgent) viewManager.applyUserAgent(id);
         pushLinkConfig(ctx, link);
       }
     }

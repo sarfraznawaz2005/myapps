@@ -27,6 +27,7 @@ const { applyDnsSettings } = require('./src/main/dns');
 const downloads = require('./src/main/downloads');
 const { startUpdateChecks, stopUpdateChecks } = require('./src/main/updater');
 const { CH } = require('./src/main/constants');
+const errorLog = require('./src/main/errorLog');
 const { removePending } = require('./src/main/storageCleanup');
 
 // Must be called before whenReady(), and must match build.appId in
@@ -46,6 +47,8 @@ const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
+  // Only the running instance logs (a second launch just quits above).
+  errorLog.init();
   Menu.setApplicationMenu(null);
 
   const ctx = {

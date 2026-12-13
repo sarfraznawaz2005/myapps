@@ -105,6 +105,13 @@ class ViewManager extends EventEmitter {
     this._darkCssKeys = new Map(); // linkId -> key of the dark-mode CSS in the current page
     this._customCssKeys = new Map(); // linkId -> key of the custom CSS in the current page
     this._modeJobs = new Map(); // linkId -> last queued view-mode job (see _applyViewMode)
+    // linkId -> promise that settles once the view has finished loading its
+    // first document. DevTools-protocol emulation must wait for it (see
+    // _applyViewModeNow): sent to a view that has never loaded anything,
+    // Emulation.setDeviceMetricsOverride kills the whole app (native crash,
+    // no JS error) and Emulation.setUserAgentOverride never answers.
+    this._docReady = new Map();
+    this._docLoaded = new Set(); // linkIds whose _docReady has settled
     this.views = new Map(); // linkId -> WebContentsView
     this.activeId = null;
     this.modalOpen = false;
@@ -189,16 +196,39 @@ class ViewManager extends EventEmitter {
     const wc = view.webContents;
     attachEditContextMenu(wc, { withPageControls: true, mainWindow: this.mainWindow });
 
+    // See _docReady in the constructor. Also settles if the view dies first,
+    // so a queued view-mode job never waits forever.
+    let markDocReady;
+    this._docReady.set(id, new Promise((resolve) => {
+      markDocReady = () => {
+        // Only for this view, not a newer one made after this one was closed.
+        if (this.views.get(id) === view) this._docLoaded.add(id);
+        resolve();
+      };
+    }));
+    this._docLoaded.delete(id);
+    wc.once('destroyed', () => markDocReady());
+    // True while a mobile view loads its empty first page (see the end of
+    // this function). That page is an internal step: no status, no events.
+    // Its late events (did-finish-load can come after loadURL resolves) are
+    // caught by the URL check.
+    let priming = false;
+    const isPriming = () => priming || (!hasLoaded && wc.getURL() === 'about:blank');
+
     // Ctrl + mouse wheel. Electron doesn't zoom on its own; it just reports the
     // request here (Windows/Linux).
     wc.on('zoom-changed', (_e, direction) => this.stepZoom(id, direction));
     // Inserted CSS belongs to one document, so every new page load needs it again.
-    wc.on('dom-ready', () => { this._applyDarkMode(id); this._applyCustomCss(id); });
+    wc.on('dom-ready', () => {
+      if (isPriming()) return;
+      this._applyDarkMode(id);
+      this._applyCustomCss(id);
+    });
     wc.on('page-title-updated', (_e, title) => this.emit('title', id, title));
     wc.on('page-favicon-updated', (_e, favicons) => this.emit('favicon', id, favicons));
 
     const emitStatus = () => {
-      if (wc.isDestroyed()) return;
+      if (wc.isDestroyed() || isPriming()) return;
       // error/crashed are set by did-fail-load / render-process-gone below.
       // The renderer merges status patches on top of old ones instead of
       // replacing them, so without clearing these here, a link that once
@@ -225,6 +255,8 @@ class ViewManager extends EventEmitter {
     let hasLoaded = false;
     let firstLoadRetried = false;
     wc.on('did-finish-load', () => {
+      markDocReady();
+      if (isPriming()) return;
       hasLoaded = true;
       this.emit('page-loaded', id);
       // Fresh lookup, not the `link` captured when this view was created: that copy
@@ -233,7 +265,7 @@ class ViewManager extends EventEmitter {
       emitStatus();
     });
     wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
-      if (!isMainFrame) return;
+      if (!isMainFrame || isPriming()) return;
       if (code === -3) return; // ERR_ABORTED, usually a redirect/cancel, not a real failure
       if (code === -20) return; // ERR_BLOCKED_BY_CLIENT (ad blocker), not a network problem
       if (failedUrlOf(url)) return; // our own error page must never loop
@@ -328,8 +360,27 @@ class ViewManager extends EventEmitter {
     // Before the first load, so the very first request already says "mobile".
     // A first-time proxy (see proxy.js) must be set before the first request.
     const ready = proxyReady(link.partition);
+    // Mobile emulation can't be set up on a view that has never loaded a page
+    // (see _docReady), so a mobile view loads an empty page first.
     if (link.viewMode === 'mobile') {
-      this._applyViewMode(id).then(() => ready).then(() => { if (!wc.isDestroyed()) wc.loadURL(link.url); });
+      priming = true;
+      wc.loadURL('about:blank')
+        .catch(() => {})
+        .then(() => {
+          markDocReady();
+          return this._applyViewMode(id);
+        })
+        .then(() => ready)
+        .then(() => {
+          priming = false;
+          if (wc.isDestroyed()) return;
+          // Back must not lead to the empty first page.
+          wc.once('did-navigate', () => {
+            try { if (wc.navigationHistory) wc.navigationHistory.clear(); else wc.clearHistory(); } catch (_e) { /* ignore */ }
+            emitStatus();
+          });
+          wc.loadURL(link.url);
+        });
     } else if (ready) {
       ready.then(() => { if (!wc.isDestroyed()) wc.loadURL(link.url); });
     } else {
@@ -656,6 +707,8 @@ class ViewManager extends EventEmitter {
   }
 
   async _applyViewModeNow(id) {
+    // Protocol commands before the first page has loaded crash or hang (see _docReady).
+    await this._docReady.get(id);
     const link = this._link(id);
     const view = this.views.get(id);
     if (!link || !view || view.webContents.isDestroyed()) return;
@@ -716,6 +769,9 @@ class ViewManager extends EventEmitter {
   _syncMobileSize(id) {
     const view = this.views.get(id);
     if (!view || view.webContents.isDestroyed()) return;
+    // No page loaded yet: sending metrics now would crash the app (see
+    // _docReady). The queued _applyViewMode sends them once it's safe.
+    if (!this._docLoaded.has(id)) return;
     try {
       if (view.webContents.debugger.isAttached()) {
         this._sendMobileMetrics(view).catch(() => {});
@@ -808,6 +864,8 @@ class ViewManager extends EventEmitter {
     } catch (_e) { /* ignore */ }
     this.views.delete(id);
     this._modeJobs.delete(id);
+    this._docReady.delete(id);
+    this._docLoaded.delete(id);
     this.emit('hibernated', id);
     return true;
   }

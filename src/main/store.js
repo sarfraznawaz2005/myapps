@@ -227,19 +227,36 @@ class Store {
   }
 
   load() {
-    if (!fs.existsSync(this.filePath)) {
+    const bakPath = `${this.filePath}.bak`;
+    const hasMain = fs.existsSync(this.filePath);
+    const hasBak = fs.existsSync(bakPath);
+    if (!hasMain && !hasBak) {
       this.state = defaultState();
       return this.state;
     }
-    let raw;
-    try {
-      raw = fs.readFileSync(this.filePath, 'utf8');
-    } catch (err) {
-      this.state = defaultState();
+    if (hasMain && this._loadFile(this.filePath)) return this.state;
+    // Main file missing or bad (a crash mid-save can leave it all zero bytes):
+    // try the copy made before the last save.
+    const stamp = Date.now();
+    const setAside = (from, suffix) => {
+      try { fs.renameSync(from, path.join(app.getPath('userData'), `store.corrupt-${stamp}${suffix}.json`)); } catch (_e) { /* best effort */ }
+    };
+    if (hasMain) setAside(this.filePath, '');
+    if (hasBak && this._loadFile(bakPath)) {
+      this.pendingToast = { type: 'error', message: 'Your data file was damaged. My Apps loaded the backup copy from the last save.' };
       return this.state;
     }
+    // Both bad: move the backup aside too, so later saves never overwrite it.
+    if (hasBak) setAside(bakPath, '-bak');
+    this.state = defaultState();
+    this.pendingToast = { type: 'error', message: 'Your data file was corrupted and has been reset. A backup was saved next to it.' };
+    return this.state;
+  }
+
+  // Reads and normalizes one store file into this.state. Returns false if it is unreadable.
+  _loadFile(filePath) {
     try {
-      let parsed = JSON.parse(raw);
+      let parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
       parsed = runMigrations(parsed);
       // Defensive shape normalization in case of hand-edited/partial files.
       parsed.settings = deepMerge(defaultSettings(), parsed.settings || {});
@@ -252,18 +269,10 @@ class Store {
       parsed.customCss = cleanCustomCss(parsed.customCss);
       parsed.pendingPartitionCleanup = cleanPending(parsed.pendingPartitionCleanup);
       this.state = parsed;
-    } catch (err) {
-      // Corrupt file: preserve it for forensics, fall back to defaults.
-      try {
-        const corruptPath = path.join(app.getPath('userData'), `store.corrupt-${Date.now()}.json`);
-        fs.renameSync(this.filePath, corruptPath);
-      } catch (_e) {
-        // ignore — best effort
-      }
-      this.state = defaultState();
-      this.pendingToast = { type: 'error', message: 'Your data file was corrupted and has been reset. A backup was saved next to it.' };
+      return true;
+    } catch (_err) {
+      return false;
     }
-    return this.state;
   }
 
   takePendingToast() {
@@ -323,7 +332,15 @@ class Store {
           try { await fs.promises.copyFile(this.filePath, `${this.filePath}.bak`); } catch (_e) { /* ignore */ }
         }
         const tmpPath = `${this.filePath}.tmp`;
-        await fs.promises.writeFile(tmpPath, JSON.stringify(this.state, null, 2));
+        // fsync before rename: without it a crash or power cut can leave
+        // store.json renamed in but full of zero bytes (seen on Windows).
+        const fh = await fs.promises.open(tmpPath, 'w');
+        try {
+          await fh.writeFile(JSON.stringify(this.state, null, 2));
+          await fh.sync();
+        } finally {
+          await fh.close();
+        }
         await fs.promises.rename(tmpPath, this.filePath);
       } catch (err) {
         console.error('Failed to write store.json:', err);

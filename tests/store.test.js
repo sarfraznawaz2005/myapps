@@ -144,6 +144,27 @@ describe('Store links, groups, persistence', () => {
     assert.ok(s.takePendingToast());
     assert.ok(fs.readdirSync(stub.userData).some((f) => f.startsWith('store.corrupt-')));
   });
+
+  test('zero-filled store.json (crash mid-save) loads the .bak copy instead', () => {
+    fs.writeFileSync(path.join(stub.userData, 'store.json'), Buffer.alloc(500));
+    fs.writeFileSync(path.join(stub.userData, 'store.json.bak'), JSON.stringify({ version: 1, links: [{ id: 'a', name: 'A', url: 'https://a.com', partition: 'persist:link-a' }] }));
+    const s = new Store();
+    s.load();
+    assert.equal(s.getState().links[0].id, 'a');
+    assert.ok(s.takePendingToast());
+    assert.ok(fs.readdirSync(stub.userData).some((f) => f.startsWith('store.corrupt-')));
+  });
+
+  test('when store.json and .bak are both bad, both are set aside so saves cannot overwrite them', () => {
+    fs.writeFileSync(path.join(stub.userData, 'store.json'), '{oops');
+    fs.writeFileSync(path.join(stub.userData, 'store.json.bak'), '{oops');
+    const s = new Store();
+    s.load();
+    assert.equal(s.getState().links.length, 0);
+    const files = fs.readdirSync(stub.userData);
+    assert.equal(files.filter((f) => f.startsWith('store.corrupt-')).length, 2);
+    assert.ok(!files.includes('store.json.bak'));
+  });
 });
 
 describe('Store export / import JSON', () => {

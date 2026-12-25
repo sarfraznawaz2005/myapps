@@ -145,6 +145,8 @@ function apply(ses, enabled) {
 // Turn blocking on/off for one session. Safe to call on every view creation.
 function setEnabled(ses, enabled) {
   if (blocker) return apply(ses, enabled);
+  // Nothing is blocked before the lists load, so "off" needs no engine in memory.
+  if (!enabled && !loading) return;
   pending.set(ses, enabled);
   load();
 }

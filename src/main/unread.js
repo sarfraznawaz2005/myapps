@@ -10,6 +10,7 @@ class UnreadTracker {
     this.store = store;
     this.map = new Map(); // linkId -> raw signal state
     this._listeners = new Set();
+    this._last = new Map(); // linkId -> the result last sent to listeners
   }
 
   onChange(fn) {
@@ -19,6 +20,10 @@ class UnreadTracker {
 
   _emit(linkId) {
     const effective = this.get(linkId);
+    // Pages report the same title or badge again and again: no news, no work.
+    const key = `${effective.count}|${effective.activity}|${effective.source}|${effective.stale}`;
+    if (this._last.get(linkId) === key) return;
+    this._last.set(linkId, key);
     for (const fn of this._listeners) {
       try { fn(linkId, effective); } catch (_e) { /* ignore */ }
     }
@@ -46,10 +51,12 @@ class UnreadTracker {
 
   remove(linkId) {
     this.map.delete(linkId);
+    this._last.delete(linkId);
   }
 
   clear() {
     this.map.clear();
+    this._last.clear();
   }
 
   markLoaded(linkId) {
@@ -176,6 +183,9 @@ class UnreadTracker {
   }
 
   getAll() {
+    // The caller now holds a fresh copy, which can differ from the last sent
+    // results (a link's unread setting changed), so the next result is sent.
+    this._last.clear();
     const out = {};
     for (const [linkId] of this.map) out[linkId] = this.get(linkId);
     return out;

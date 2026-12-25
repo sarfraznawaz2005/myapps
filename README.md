@@ -296,12 +296,13 @@ Hibernating fully closes the link's renderer (`removeChildView` +
 Manager if you change this code. A hibernated link **cannot report
 anything**, so:
 
-- Links never hibernate on their own by default (policy "Manual only"); you
-  hibernate one yourself, or leave "open on startup" off so it never loads.
-  A hibernated link is simply off — no notifications, no memory — until you
-  open it.
-- `keepAwake` defaults to `true` — hibernation and monitoring are honestly
-  mutually exclusive unless you opt out.
+- New links hibernate after 30 idle minutes by default (Settings > default
+  hibernation policy: "Idle"). Links saved before this default changed keep
+  their own settings. A hibernated link is simply off — no notifications, no
+  memory — until you open it.
+- `keepAwake` wins over the idle timer and lets a hidden page run at full
+  speed. New "Idle" links start with it off; new "Never" and "Manual only"
+  links start with it on. Turn it on for chat and mail links.
 - The edit dialog shows a warning the moment a link's policy would let it
   hibernate while still tracking unread/notifications, with a one-click fix.
 - A hibernated link's last known count is kept but marked **stale** —

@@ -28,20 +28,37 @@ describe('Store settings + defaults', () => {
     assert.equal(s.getState().settings.spellcheck, false);
   });
 
-  test('new links never hibernate on their own (manual policy, keepAwake on)', () => {
+  test('new links sleep when idle (idle policy, keepAwake off)', () => {
     const s = new Store();
     s.load();
     const link = s.createLink({ name: 'A', url: 'https://example.com' });
-    assert.equal(link.hibernate.policy, 'manual');
-    assert.equal(link.hibernate.keepAwake, true);
-    assert.equal(defaultSettings().defaultHibernate, 'manual');
+    assert.equal(link.hibernate.policy, 'idle');
+    assert.equal(link.hibernate.keepAwake, false);
+    assert.equal(defaultSettings().defaultHibernate, 'idle');
+  });
+
+  test('migration 3 -> 4 changes the default for new links only, never a saved link', () => {
+    const base = { url: 'https://x.com', partition: 'persist:link-x' };
+    const awake = { policy: 'manual', minutes: 30, keepAwake: true };
+    fs.writeFileSync(path.join(stub.userData, 'store.json'), JSON.stringify({
+      version: 3,
+      settings: { defaultHibernate: 'manual' },
+      links: [{ ...base, id: 'a', name: 'A', hibernate: awake }, { ...base, id: 'b', name: 'B' }],
+    }));
+    const s = new Store();
+    s.load();
+    assert.deepEqual(s.getState().links.map((l) => l.hibernate), [awake, awake]);
+    assert.equal(s.getState().settings.defaultHibernate, 'idle');
+    assert.equal(s.createLink({ name: 'C', url: 'https://c.com' }).hibernate.keepAwake, false);
   });
 
   test('the default hibernation setting applies to new links, unless the caller sets one', () => {
     const s = new Store();
     s.load();
-    s.updateSettings({ defaultHibernate: 'idle' });
-    assert.equal(s.createLink({ name: 'A', url: 'https://a.com' }).hibernate.policy, 'idle');
+    s.updateSettings({ defaultHibernate: 'manual' });
+    const manual = s.createLink({ name: 'A', url: 'https://a.com' });
+    assert.equal(manual.hibernate.policy, 'manual');
+    assert.equal(manual.hibernate.keepAwake, true);
     assert.equal(s.createLink({ name: 'B', url: 'https://b.com', hibernate: { policy: 'never' } }).hibernate.policy, 'never');
   });
 
@@ -123,6 +140,35 @@ describe('Store links, groups, persistence', () => {
     const l = s.createLink({ name: 'A', url: 'https://a.com', groupId: g.id });
     s.deleteGroup(g.id);
     assert.equal(s.getState().links.find((x) => x.id === l.id).groupId, null);
+  });
+
+  test('saves never overlap, and the last state wins', async () => {
+    const s = new Store();
+    s.load();
+    const realOpen = fs.promises.open;
+    let busy = 0;
+    let most = 0;
+    fs.promises.open = async (...args) => {
+      // An earlier test's delayed save can land now: count this store's writes only.
+      if (!String(args[0]).startsWith(s.filePath)) return realOpen(...args);
+      busy += 1;
+      most = Math.max(most, busy);
+      const fh = await realOpen(...args);
+      const close = fh.close.bind(fh);
+      fh.close = async () => { await close(); busy -= 1; };
+      return fh;
+    };
+    try {
+      for (const theme of ['dark', 'light', 'dark', 'light']) {
+        s.state.settings.theme = theme;
+        s.saveImmediate();
+      }
+      await s._writing;
+    } finally {
+      fs.promises.open = realOpen;
+    }
+    assert.equal(most, 1);
+    assert.equal(JSON.parse(fs.readFileSync(s.filePath, 'utf8')).settings.theme, 'light');
   });
 
   test('saveImmediate writes a file a new Store can read back', async () => {

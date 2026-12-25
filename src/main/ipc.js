@@ -198,7 +198,12 @@ function initIpc(ctx) {
   const vaultApi = passwords.init(ctx);
 
   // ---- store change -> push full state to shell ----
-  store.onChange((state) => sendToShell(ctx, CH.SHELL_STATE, state));
+  store.onChange((state) => {
+    sendToShell(ctx, CH.SHELL_STATE, state);
+    // The taskbar/tray badge also depends on saved choices (mute, hide, the
+    // overlay settings), so every save refreshes it.
+    recomputeAggregate(ctx);
+  });
 
   // ---- unread tracker -> shell + aggregate + synthesized notifications ----
   unreadTracker.onChange((linkId, effective) => {
@@ -232,7 +237,9 @@ function initIpc(ctx) {
         // only sent the one-off event, the next full-state broadcast would
         // overwrite it with the persisted (still-null) icon.path and the
         // favicon would appear to vanish on switch.
-        store.updateLink(id, { icon: { path: cachedPath } });
+        // The path is the same on every later favicon change: no save then.
+        const current = store.getState().links.find((l) => l.id === id);
+        if (current && current.icon.path !== cachedPath) store.updateLink(id, { icon: { path: cachedPath } });
         sendToShell(ctx, CH.SHELL_FAVICON, { linkId: id, path: cachedPath });
       });
     }
@@ -305,13 +312,17 @@ function initIpc(ctx) {
   });
 
   // ---- link preload -> main ----
-  ipcMain.on(CH.LINK_BOOTSTRAP, (event, linkId) => {
+  // `frame` (from our own preload): { top, thirdParty, whatsapp }. Each frame gets
+  // only the scripts it will run; an ad iframe needs none of them.
+  ipcMain.on(CH.LINK_BOOTSTRAP, (event, linkId, frame) => {
     const link = store.getState().links.find((l) => l.id === linkId);
     const { settings, userscripts } = store.getState();
+    const f = frame && typeof frame === 'object' ? frame : {};
+    const expertOn = !!(link && link.unread.enabled && link.unread.expert.enabled);
     event.returnValue = {
-      config: link ? buildLinkRuleConfig(link, settings, userscripts) : { expert: { enabled: false }, scrollArrows: false, highlightKeywords: cleanKeywords(settings.highlightKeywords), passwordManager: !!settings.passwordManager, revealPassword: !!settings.revealPassword, userscripts: [] },
-      source: INJECTED_SOURCE,
-      whatsappSource: WHATSAPP_SOURCE,
+      config: link ? buildLinkRuleConfig(link, settings, f.top ? userscripts : []) : { expert: { enabled: false }, scrollArrows: false, highlightKeywords: cleanKeywords(settings.highlightKeywords), passwordManager: !!settings.passwordManager, revealPassword: !!settings.revealPassword, userscripts: [] },
+      source: link && (!f.thirdParty || expertOn) ? INJECTED_SOURCE : null,
+      whatsappSource: link && f.whatsapp ? WHATSAPP_SOURCE : null,
     };
   });
 
@@ -632,6 +643,8 @@ function initIpc(ctx) {
     if (Object.prototype.hasOwnProperty.call(patch, 'autoHideSidebar') && ctx.sidebarAutoHide) ctx.sidebarAutoHide.sync();
     if (Object.prototype.hasOwnProperty.call(patch, 'autoHideToolbar') && ctx.toolbarAutoHide) ctx.toolbarAutoHide.sync();
     if (Object.prototype.hasOwnProperty.call(patch, 'dnd')) recomputeAggregate(ctx);
+    // Turned on after startup: load the cards page now, so the first Ctrl+Tab is quick.
+    if (patch.linkSwitcher && ctx.linkSwitcher) ctx.linkSwitcher.overlay._ensure();
     if (Object.prototype.hasOwnProperty.call(patch, 'scrollArrows') || Object.prototype.hasOwnProperty.call(patch, 'highlightKeywords') || Object.prototype.hasOwnProperty.call(patch, 'passwordManager') || Object.prototype.hasOwnProperty.call(patch, 'revealPassword') || Object.prototype.hasOwnProperty.call(patch, 'imageZoom')) broadcastLinkConfig(ctx);
     if (Object.prototype.hasOwnProperty.call(patch, 'dnsProvider') || Object.prototype.hasOwnProperty.call(patch, 'dnsCustomServer')) {
       applyDnsSettings(settings);

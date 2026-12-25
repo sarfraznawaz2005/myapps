@@ -6,6 +6,7 @@ const { WebContentsView, BrowserWindow, shell } = require('electron');
 const { getLinkSession } = require('./sessions');
 const { matchChromeVersion } = require('./userAgent');
 const { proxyReady } = require('./proxy');
+const { isDnsSettling } = require('./dns');
 const { attachEditContextMenu, wirePopupSessions } = require('./editContextMenu');
 const { TOOLBAR_HEIGHT, SIDEBAR_COLLAPSED_WIDTH } = require('./constants');
 const { applyTitleBarTheme } = require('./window');
@@ -113,6 +114,7 @@ class ViewManager extends EventEmitter {
     this._docReady = new Map();
     this._docLoaded = new Set(); // linkIds whose _docReady has settled
     this.views = new Map(); // linkId -> WebContentsView
+    this._enterAt = new Map(); // linkId -> ts of the last Enter key in its page
     this.activeId = null;
     this.modalOpen = false;
     this.sidebarHidden = false; // auto-hide setting: the sidebar is out of sight (see sidebarAutoHide.js)
@@ -215,6 +217,10 @@ class ViewManager extends EventEmitter {
     let priming = false;
     const isPriming = () => priming || (!hasLoaded && wc.getURL() === 'about:blank');
 
+    wc.on('before-input-event', (_e, input) => {
+      // Shift+Enter is a new line in chat apps, not a send.
+      if (input.type === 'keyDown' && input.key === 'Enter' && !input.shift) this._enterAt.set(id, Date.now());
+    });
     // Ctrl + mouse wheel. Electron doesn't zoom on its own; it just reports the
     // request here (Windows/Linux).
     wc.on('zoom-changed', (_e, direction) => this.stepZoom(id, direction));
@@ -254,9 +260,13 @@ class ViewManager extends EventEmitter {
     // screen (e.g. a live Teams meeting), so reloading then would destroy it.
     let hasLoaded = false;
     let firstLoadRetried = false;
+    // After a failed load Chromium shows an empty error document of its own and
+    // reports did-finish-load for it (but no did-navigate). That is not a loaded page.
+    let loadFailed = false;
+    wc.on('did-navigate', () => { loadFailed = false; });
     wc.on('did-finish-load', () => {
       markDocReady();
-      if (isPriming()) return;
+      if (isPriming() || loadFailed) return;
       hasLoaded = true;
       this.emit('page-loaded', id);
       // Fresh lookup, not the `link` captured when this view was created: that copy
@@ -269,8 +279,13 @@ class ViewManager extends EventEmitter {
       if (code === -3) return; // ERR_ABORTED, usually a redirect/cancel, not a real failure
       if (code === -20) return; // ERR_BLOCKED_BY_CLIENT (ad blocker), not a network problem
       if (failedUrlOf(url)) return; // our own error page must never loop
-      if (!hasLoaded && !firstLoadRetried) {
-        firstLoadRetried = true;
+      loadFailed = true;
+      // ERR_NAME_NOT_RESOLVED while the user's DNS server is still starting: keep
+      // trying, or every site the normal DNS blocks ends on the error page.
+      const dnsStarting = code === -105 && isDnsSettling();
+      if (!hasLoaded && (!firstLoadRetried || dnsStarting)) {
+        if (!dnsStarting) firstLoadRetried = true;
+        else wc.session.clearHostResolverCache().catch(() => {});
         setTimeout(() => { if (!wc.isDestroyed() && !hasLoaded) wc.loadURL(link.url); }, 1000);
         return;
       }
@@ -412,8 +427,6 @@ class ViewManager extends EventEmitter {
     this._syncActiveVisibility();
     this.layout();
     this.store.updateUi({ lastActiveLinkId: id });
-    const link = this._link(id);
-    if (link) this.store.updateLink(id, { lastActiveAt: Date.now() });
     this.emit('active', id);
     // Window still in the tray (start hidden): no sound or video yet. The
     // window's 'show' event calls resumeActiveMedia() when the user opens it.
@@ -430,6 +443,12 @@ class ViewManager extends EventEmitter {
     if (this.locked || id !== this.activeId) return false;
     const win = this.mainWindow;
     return !!(win && !win.isDestroyed() && win.isFocused());
+  }
+
+  // True just after the user pressed Enter in the page they are looking at
+  // (they most likely sent a message).
+  justSent(id, withinMs) {
+    return this.isInUse(id) && Date.now() - (this._enterAt.get(id) || 0) < withinMs;
   }
 
   // Give the active page real keyboard focus. A click on the sidebar leaves
@@ -864,6 +883,7 @@ class ViewManager extends EventEmitter {
     } catch (_e) { /* ignore */ }
     this.views.delete(id);
     this._modeJobs.delete(id);
+    this._enterAt.delete(id);
     this._docReady.delete(id);
     this._docLoaded.delete(id);
     this.emit('hibernated', id);

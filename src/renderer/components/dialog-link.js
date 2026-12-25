@@ -51,7 +51,8 @@ function defaultDraft() {
       expert: { enabled: false, selector: '', source: 'text', attr: '', regex: '', mode: 'number', aggregate: 'first', intervalMs: 15000 },
     },
     // New links follow Settings > General > Default hibernation policy.
-    hibernate: { policy: getState().settings.defaultHibernate || 'manual', minutes: 30, keepAwake: true },
+    // "Keep awake" wins over the idle timer, so an idle link must start without it.
+    hibernate: { policy: getState().settings.defaultHibernate, minutes: 30, keepAwake: getState().settings.defaultHibernate !== 'idle' },
   };
 }
 

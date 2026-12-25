@@ -330,6 +330,9 @@ function setupKeywordHighlighter(initial) {
   let observer = null;
   let timer = null;
   let styled = false;
+  // A "Keep awake" link never counts as hidden (document.hidden stays false), so
+  // also follow the app's own signals: pause = switched away, resume = on screen.
+  let away = false;
 
   function scan() {
     timer = null;
@@ -360,8 +363,16 @@ function setupKeywordHighlighter(initial) {
 
   // Throttled, not debounced: a page that mutates constantly still gets scanned.
   function schedule() {
+    if (document.hidden || away) return; // nobody can see the marks; scanned again when shown
     if (!timer) timer = setTimeout(scan, 400);
   }
+  document.addEventListener('visibilitychange', () => { if (observer && !document.hidden) scan(); });
+  ipcRenderer.on('link:media-pause', () => { away = true; });
+  ipcRenderer.on('link:media-resume', () => {
+    if (!away) return;
+    away = false;
+    if (observer) scan();
+  });
 
   function stop() {
     if (observer) { observer.disconnect(); observer = null; }
@@ -421,6 +432,11 @@ function setupImageZoom(initiallyOn) {
   let lastY = -1;
   let lastHref = location.href;
   let raf = 0;
+  let pickRaf = 0; // a look for a picture is waiting for the next frame
+
+  function cancelPick() {
+    if (pickRaf) { cancelAnimationFrame(pickRaf); pickRaf = 0; }
+  }
 
   function clearPreview() {
     if (preview) { preview.remove(); preview = null; }
@@ -480,6 +496,12 @@ function setupImageZoom(initiallyOn) {
     if (!on) return;
     lastX = e.clientX;
     lastY = e.clientY;
+    // Many of these can fire in one frame, and the search is slow: do it once.
+    if (!pickRaf) pickRaf = requestAnimationFrame(pick);
+  }, true);
+
+  function pick() {
+    pickRaf = 0;
     const pic = findPicture(lastX, lastY);
     if (!pic || pic.box === sourceImg || !document.body) return;
     clearPreview();
@@ -511,16 +533,16 @@ function setupImageZoom(initiallyOn) {
     });
     preview = el;
     el.src = pic.src;
-  }, true);
+  }
 
   document.addEventListener('mousemove', (e) => { lastX = e.clientX; lastY = e.clientY; }, true);
-  document.addEventListener('mousedown', clearPreview, true); // any click hides it
+  document.addEventListener('mousedown', () => { cancelPick(); clearPreview(); }, true); // any click hides it
   document.addEventListener('mouseleave', clearPreview, true);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) clearPreview(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { cancelPick(); clearPreview(); } });
 
   ipcRenderer.on('link:config', (_e, cfg) => {
     on = !!(cfg && cfg.imageZoom);
-    if (!on) clearPreview();
+    if (!on) { cancelPick(); clearPreview(); }
   });
 }
 
@@ -536,7 +558,20 @@ if (linkId) {
   // One synchronous round-trip for this link's current config + the
   // injected-script source text (main reads inject-main-world.js from disk
   // and hands the string back — preload itself has no fs access sandboxed).
-  const boot = ipcRenderer.sendSync('link:bootstrap', linkId) || {};
+  // A cross-origin iframe (ad, tracker, embed) is not the site itself: it never
+  // raises the site's notifications or badge, and parsing ~20KB of script in
+  // each one adds up on ad-heavy pages. Only the expert-rule engine can need
+  // it there (a rule may target an embedded frame), so inject only if enabled.
+  const isTop = window === window.top;
+  const topOrigin = !isTop && location.ancestorOrigins && location.ancestorOrigins.length
+    ? location.ancestorOrigins[location.ancestorOrigins.length - 1]
+    : null;
+  const thirdPartyFrame = !!topOrigin && /^https?:$/.test(location.protocol) && location.origin !== topOrigin;
+  const boot = ipcRenderer.sendSync('link:bootstrap', linkId, {
+    top: isTop,
+    thirdParty: thirdPartyFrame,
+    whatsapp: isTop && location.hostname === 'web.whatsapp.com',
+  }) || {};
 
   contextBridge.exposeInMainWorld('__myapps', {
     linkId,
@@ -560,14 +595,6 @@ if (linkId) {
   setupImageZoom(!!(boot.config && boot.config.imageZoom));
   setupPasswordManager(!!(boot.config && boot.config.passwordManager),!!(boot.config && boot.config.revealPassword));
 
-  // A cross-origin iframe (ad, tracker, embed) is not the site itself: it never
-  // raises the site's notifications or badge, and parsing ~20KB of script in
-  // each one adds up on ad-heavy pages. Only the expert-rule engine can need
-  // it there (a rule may target an embedded frame), so inject only if enabled.
-  const topOrigin = window !== window.top && location.ancestorOrigins && location.ancestorOrigins.length
-    ? location.ancestorOrigins[location.ancestorOrigins.length - 1]
-    : null;
-  const thirdPartyFrame = !!topOrigin && /^https?:$/.test(location.protocol) && location.origin !== topOrigin;
   const expertOn = !!(boot.config && boot.config.expert && boot.config.expert.enabled);
 
   if (boot.source && (!thirdPartyFrame || expertOn)) {

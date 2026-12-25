@@ -43,7 +43,9 @@ class SwitcherOverlay {
       });
     });
 
-    this._ensure(); // loaded ahead of time, so the first Ctrl+Tab is as quick as the rest
+    // Loaded ahead of time, so the first Ctrl+Tab is as quick as the rest.
+    // With the setting off there is no page at all (show() makes it if needed).
+    if (store.getState().settings.linkSwitcher) this._ensure();
   }
 
   _ensure() {

@@ -8,6 +8,7 @@ const favicon = require('./favicon');
 const ICON_FALLBACK = path.join(__dirname, '..', '..', 'assets', 'icon.png');
 const SUPPRESS_AFTER_LOAD_MS = 10000;
 const SYNTH_DELAY_MS = 3000;
+const OWN_SEND_MS = 5000;
 const MAX_LIVE_TOASTS = 100;
 
 class NotificationsController {
@@ -135,6 +136,10 @@ class NotificationsController {
     if (this.everSentReal.has(linkId)) return;
     const loadedAt = this.loadedAt.get(linkId) || 0;
     if (Date.now() - loadedAt < SUPPRESS_AFTER_LOAD_MS) return;
+    // Teams moves its unread count when you send a message yourself.
+    // shortcut: a guess from the Enter key (the Send button is not seen); a reply
+    // within 5 seconds gives no toast, but the app is on screen then.
+    if (this.viewManager.justSent(linkId, OWN_SEND_MS)) return;
     if (this._shouldSuppress(link)) return;
 
     let title = null;

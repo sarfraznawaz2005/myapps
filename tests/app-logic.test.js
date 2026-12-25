@@ -25,6 +25,19 @@ function makeTracker(unreadPatch = {}) {
 }
 
 describe('UnreadTracker: signal precedence (expert > badge > title > favicon > notified)', () => {
+  test('listeners hear a result only when it changed', () => {
+    const { tracker } = makeTracker();
+    const seen = [];
+    tracker.onChange((_id, e) => seen.push(e.count));
+    tracker.reportTitle('L1', '(3) Inbox');
+    tracker.reportTitle('L1', '(3) Inbox');
+    tracker.reportTitle('L1', '(4) Inbox');
+    assert.deepEqual(seen, [3, 4]);
+    tracker.getAll(); // a fresh copy was handed out: the next result is sent again
+    tracker.reportTitle('L1', '(4) Inbox');
+    assert.deepEqual(seen, [3, 4, 4]);
+  });
+
   test('title with (3) gives count 3', () => {
     const { tracker } = makeTracker();
     tracker.reportTitle('L1', '(3) Inbox');
@@ -987,6 +1000,45 @@ describe('sidebar auto-hide (hide until the mouse goes far left)', () => {
     edge(t); t.hide.tick();
     assert.equal(t.overlay.shownWidth, 76);
     t.hide.stop();
+  });
+});
+
+describe('guessed notifications and your own messages', () => {
+  function make() {
+    const link = { id: 'T', ...defaultLinkFields(), name: 'Teams' };
+    const store = { getState: () => ({ links: [link], settings: { dnd: { enabled: false } } }) };
+    const win = { isDestroyed: () => false, isFocused: () => win.focused, focused: true };
+    const vm = new ViewManager({ mainWindow: win, store });
+    vm.activeId = 'T';
+    const c = new NotificationsController({ store, viewManager: vm, getMainWindow: () => win });
+    c._shouldSuppress = () => false;
+    const shown = [];
+    c._showSynthesized = (_l, title) => shown.push(title);
+    return { c, vm, win, shown };
+  }
+  const rise = { prevCount: 0, newCount: 1, prevActivity: false, newActivity: true };
+
+  test('no toast right after Enter in the page on screen; toast otherwise', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000000 });
+    const { c, vm, win, shown } = make();
+    c.maybeSynthesize('T', rise); // they wrote, you did not
+    t.mock.timers.tick(3000);
+    assert.equal(shown.length, 1);
+
+    vm._enterAt.set('T', Date.now()); // you sent a message
+    c.maybeSynthesize('T', rise);
+    t.mock.timers.tick(3000);
+    assert.equal(shown.length, 1);
+
+    win.focused = false; // you sent and left the window: their reply must toast
+    c.maybeSynthesize('T', rise);
+    t.mock.timers.tick(3000);
+    assert.equal(shown.length, 2);
+
+    win.focused = true; // more than 5 seconds after Enter
+    c.maybeSynthesize('T', rise);
+    t.mock.timers.tick(3000);
+    assert.equal(shown.length, 3);
   });
 });
 

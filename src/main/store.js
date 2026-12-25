@@ -27,7 +27,7 @@ function defaultSettings() {
     accent: '#3b82f6',
     scrollArrows: false,
     highlightKeywords: [], // global: words highlighted on every page (toolbar highlighter)
-    defaultHibernate: 'manual', // never | idle | manual
+    defaultHibernate: 'idle', // never | idle | manual (new links only)
     hibernateOnTrayMinutes: 0, // 0 = disabled
     openExternalLinksInBrowser: true,
     spellcheck: false, // opt-in: loads a dictionary + spell-check thread per link
@@ -142,6 +142,8 @@ function defaultLinkFields() {
         intervalMs: 15000,
       },
     },
+    // Also fills gaps in saved links on load, so it must stay "never sleeps by
+    // itself". New links get their real default in createLink().
     hibernate: { policy: 'manual', minutes: 30, keepAwake: true },
     // mediaDecided/locationDecided: false means "never asked yet" — the live
     // Allow/Block prompt shows the first time this link requests that
@@ -191,6 +193,14 @@ MIGRATIONS[2] = (state) => {
     }
   }
   state.version = 3;
+  return state;
+};
+
+// 3 -> 4: the default for NEW links is now "idle" (it was "manual", saved in
+// every settings file). Links that already exist are not touched.
+MIGRATIONS[3] = (state) => {
+  if (state.settings && state.settings.defaultHibernate === 'manual') state.settings.defaultHibernate = 'idle';
+  state.version = 4;
   return state;
 };
 
@@ -326,7 +336,8 @@ class Store {
     // writes, including the native input pump that delivers clicks to every
     // WebContentsView. A slow disk (AV scan, network drive) could stall a
     // click landing at the exact moment a save fires.
-    (async () => {
+    // One write at a time: two at once would share the same .tmp file.
+    this._writing = (this._writing || Promise.resolve()).then(async () => {
       try {
         if (fs.existsSync(this.filePath)) {
           try { await fs.promises.copyFile(this.filePath, `${this.filePath}.bak`); } catch (_e) { /* ignore */ }
@@ -345,7 +356,7 @@ class Store {
       } catch (err) {
         console.error('Failed to write store.json:', err);
       }
-    })();
+    });
   }
 
   getState() {
@@ -359,6 +370,8 @@ class Store {
     const base = defaultLinkFields();
     const defPolicy = this.state.settings.defaultHibernate;
     if (['never', 'idle', 'manual'].includes(defPolicy)) base.hibernate.policy = defPolicy;
+    // "Keep awake" wins over the idle timer, so an idle link must start without it.
+    base.hibernate.keepAwake = base.hibernate.policy !== 'idle';
     const merged = deepMerge(base, data || {});
     const groupId = merged.groupId || null;
     const order = this.state.links.filter((l) => l.groupId === groupId).length;

@@ -232,6 +232,8 @@ if (!gotLock) {
     });
 
     mainWindow.on('show', () => hibernationController.onWindowShow());
+    // Windows can drop the taskbar badge of a hidden window: draw it again.
+    mainWindow.on('show', () => recomputeAggregate(ctx));
 
     // Mute + pause the active link's media while the window is hidden (e.g.
     // close-to-tray), and resume it once the window is shown again. Native

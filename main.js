@@ -134,6 +134,7 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     const store = new Store();
+    require('./src/main/editContextMenu').initExternalApps(store);
     store.load();
     ctx.store = store;
 

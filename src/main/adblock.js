@@ -20,6 +20,17 @@ const pending = new Map();
 // the feed's intermittent "Something went wrong". Network blocking and hiding
 // of ad boxes (CSS) still work without them. Set to true to run them again.
 const RUN_PAGE_SCRIPTLETS = false;
+// Sites where they run anyway. YouTube sends video ads from the same servers
+// as the video, so only scriptlets (they cut the ads out of the player's data)
+// can stop them.
+const SCRIPTLET_SITES = ['youtube.com'];
+
+function scriptletsAllowed(url) {
+  if (RUN_PAGE_SCRIPTLETS) return true;
+  let host = '';
+  try { host = new URL(url).hostname; } catch (_e) { return false; }
+  return SCRIPTLET_SITES.some((site) => host === site || host.endsWith(`.${site}`));
+}
 
 // The library runs page-cleaning scripts with `sender.executeJavaScript()` and
 // never handles the returned promise. When a script throws on some page, Node
@@ -35,7 +46,7 @@ function guardCosmeticScripts(b) {
     const safeSender = new Proxy(sender, {
       get(target, key) {
         if (key === 'executeJavaScript') {
-          if (!RUN_PAGE_SCRIPTLETS) return () => Promise.resolve();
+          if (!scriptletsAllowed(url)) return () => Promise.resolve();
           return (...args) => Promise.resolve(target.executeJavaScript(...args)).catch(() => {});
         }
         const value = target[key];

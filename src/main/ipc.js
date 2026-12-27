@@ -114,10 +114,20 @@ function buildLinkRuleConfig(link, settings, userscripts) {
     // itself decides whether any pattern matches its own URL. Userscripts
     // only run once per page load, so editing one only takes effect on the
     // next navigation/reload, not live.
-    userscripts: (userscripts || [])
-      .filter((u) => u.enabled)
-      .map((u) => ({ name: u.name, matches: u.matches, code: u.code })),
+    userscripts: enabledUserscripts(userscripts),
   };
+}
+
+function enabledUserscripts(userscripts) {
+  return (userscripts || [])
+    .filter((u) => u.enabled)
+    .map((u) => ({ name: u.name, matches: u.matches, code: u.code }));
+}
+
+// A popup window (target=_blank, window.open) is not a saved link: it gets
+// the password manager and the userscripts, nothing else.
+function buildPopupConfig(settings, userscripts) {
+  return { expert: { enabled: false }, scrollArrows: false, highlightKeywords: cleanKeywords(settings.highlightKeywords), passwordManager: !!settings.passwordManager, revealPassword: !!settings.revealPassword, userscripts: enabledUserscripts(userscripts) };
 }
 
 // Pushes the current config (expert rule + global toggles like scrollArrows)
@@ -320,7 +330,7 @@ function initIpc(ctx) {
     const f = frame && typeof frame === 'object' ? frame : {};
     const expertOn = !!(link && link.unread.enabled && link.unread.expert.enabled);
     event.returnValue = {
-      config: link ? buildLinkRuleConfig(link, settings, f.top ? userscripts : []) : { expert: { enabled: false }, scrollArrows: false, highlightKeywords: cleanKeywords(settings.highlightKeywords), passwordManager: !!settings.passwordManager, revealPassword: !!settings.revealPassword, userscripts: [] },
+      config: link ? buildLinkRuleConfig(link, settings, f.top ? userscripts : []) : buildPopupConfig(settings, linkId === 'popup' && f.top ? userscripts : []),
       source: link && (!f.thirdParty || expertOn) ? INJECTED_SOURCE : null,
       whatsappSource: link && f.whatsapp ? WHATSAPP_SOURCE : null,
     };
@@ -909,4 +919,4 @@ function initIpc(ctx) {
   });
 }
 
-module.exports = { initIpc, buildLinkRuleConfig, cleanKeywords, cleanWhatsapp, whatsappChatUrl, sendToShell, recomputeAggregate };
+module.exports = { initIpc, buildLinkRuleConfig, buildPopupConfig, cleanKeywords, cleanWhatsapp, whatsappChatUrl, sendToShell, recomputeAggregate };

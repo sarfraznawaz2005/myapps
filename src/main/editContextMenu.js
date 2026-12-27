@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, clipboard, nativeImage } = require('electron');
+const { app, BrowserWindow, Menu, clipboard, nativeImage, dialog, shell } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -112,6 +112,42 @@ function downloadImageToDisk(webContents, url) {
   });
 }
 
+// "ymark" for ymark://add?..., null for a normal web address. Such a link
+// belongs to another installed app (mailto:, tg:, zoommtg:...), not a window.
+const WEB_SCHEMES = new Set(['http', 'https', 'about', 'blob', 'data', 'javascript', 'file', 'chrome', 'devtools', 'view-source']);
+function externalAppScheme(url) {
+  const m = /^([a-z][a-z0-9+.-]*):/i.exec(typeof url === 'string' ? url.trim() : '');
+  if (!m) return null;
+  const scheme = m[1].toLowerCase();
+  return WEB_SCHEMES.has(scheme) ? null : scheme;
+}
+
+// A page can ask for any app link, so the user confirms first, like a browser.
+// "Do not ask again" is saved in settings.trustedAppSchemes (set by main.js).
+let appStore = null;
+function initExternalApps(store) { appStore = store; }
+function trustedAppSchemes() {
+  const list = appStore && appStore.getState().settings.trustedAppSchemes;
+  return Array.isArray(list) ? list : [];
+}
+async function openInExternalApp(url, scheme, parent) {
+  if (!trustedAppSchemes().includes(scheme)) {
+    const opts = {
+      type: 'question',
+      buttons: ['Open', 'Cancel'],
+      defaultId: 0,
+      cancelId: 1,
+      message: `Open this "${scheme}:" link in its app?`,
+      detail: url.length > 300 ? `${url.slice(0, 300)}...` : url,
+      checkboxLabel: `Do not ask again for "${scheme}:" links`,
+    };
+    const res = await (parent && !parent.isDestroyed() ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts));
+    if (res.response !== 0) return;
+    if (res.checkboxChecked && appStore) appStore.updateSettings({ trustedAppSchemes: [...new Set([...trustedAppSchemes(), scheme])] });
+  }
+  shell.openExternal(url).catch(() => {});
+}
+
 // Wires window.open()/target=_blank handling on a webContents so every
 // window it spawns — and every window THAT spawns, and so on — inherits
 // `ses` and gets the same right-click menu. Recursing on 'did-create-window'
@@ -127,6 +163,12 @@ function downloadImageToDisk(webContents, url) {
 function wirePopupSessions(webContents, ses, mainWindow, shouldAllow = () => true, resolveSession = () => null) {
   webContents.setWindowOpenHandler((details) => {
     const { url } = details;
+    // Without this the app link opens an empty window and its app never starts.
+    const scheme = externalAppScheme(url);
+    if (scheme) {
+      openInExternalApp(url, scheme, BrowserWindow.fromWebContents(webContents) || mainWindow);
+      return { action: 'deny' };
+    }
     if (!shouldAllow(url, details)) return { action: 'deny' };
     return {
       action: 'allow',
@@ -344,4 +386,4 @@ function attachEditContextMenu(webContents, { withPageControls = false, withUrlB
   });
 }
 
-module.exports = { attachEditContextMenu, wirePopupSessions };
+module.exports = { attachEditContextMenu, wirePopupSessions, externalAppScheme, initExternalApps };

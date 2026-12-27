@@ -172,7 +172,9 @@ per link session in `src/main/adblock.js`.
   folder (`adblock-engine.bin`). Until that first download ends, pages may
   show ads. If the download fails, links still work, just unblocked.
 - Changing the setting takes effect the next time the link loads.
-- Most YouTube video ads are not blocked.
+- YouTube video ads: the blocker's scriptlets run on youtube.com to stop them
+  (`SCRIPTLET_SITES` in `src/main/adblock.js`). YouTube changes often, so some
+  ads can still show.
 - The blocker's in-page "scriptlets" (scripts that rewrite a site's own code)
   are turned off (`RUN_PAGE_SCRIPTLETS` in `src/main/adblock.js`): on Facebook
   they clashed with each other and could trigger "Something went wrong".

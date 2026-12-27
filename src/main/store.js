@@ -40,6 +40,7 @@ function defaultSettings() {
     autoHideSidebar: false, // hide the whole sidebar until the mouse goes to the far left edge
     autoHideToolbar: false, // hide the toolbar until the mouse goes to the top edge (pages move down while it shows)
     confirmDelete: true,
+    trustedAppSchemes: [], // app links (ymark:, mailto:...) that open without asking ("Do not ask again")
     dnsProvider: 'system', // system | google | cloudflare | custom
     dnsCustomServer: '', // DNS-over-HTTPS URL, used when dnsProvider is 'custom'
     proxyServer: '', // global proxy for every link, e.g. http://host:8080 or socks5://host:1080; empty = Windows proxy

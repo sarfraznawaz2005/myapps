@@ -9,7 +9,7 @@ const { normalizeUrl } = require('../src/main/navigation');
 const { parseManualLocation } = require('../src/main/geolocation');
 const { getFlattenedLinkOrder } = require('../src/main/shortcuts');
 const { defaultLinkFields, defaultSettings } = require('../src/main/store');
-const { buildLinkRuleConfig, cleanKeywords, cleanWhatsapp, whatsappChatUrl } = require('../src/main/ipc');
+const { buildLinkRuleConfig, buildPopupConfig, cleanKeywords, cleanWhatsapp, whatsappChatUrl } = require('../src/main/ipc');
 const { ViewManager, userAgentFor, clientHintsFor } = require('../src/main/viewManager');
 const { matchChromeVersion } = require('../src/main/userAgent');
 const { PeriodicReloadController, periodMs } = require('../src/main/periodicReload');
@@ -165,6 +165,25 @@ describe('buildLinkRuleConfig (what each page is told)', () => {
       { name: 'off', matches: ['*'], code: '2', enabled: false },
     ]);
     assert.deepEqual(cfg.userscripts.map((u) => u.name), ['on']);
+  });
+  test('popup windows get the enabled userscripts too', () => {
+    const cfg = buildPopupConfig({}, [
+      { name: 'on', matches: ['*'], code: '1', enabled: true },
+      { name: 'off', matches: ['*'], code: '2', enabled: false },
+    ]);
+    assert.deepEqual(cfg.userscripts.map((u) => u.name), ['on']);
+    assert.equal(cfg.expert.enabled, false);
+  });
+});
+
+describe('externalAppScheme (links that belong to another app)', () => {
+  const { externalAppScheme } = require('../src/main/editContextMenu');
+  test('app links give their scheme, web addresses give null', () => {
+    assert.equal(externalAppScheme('ymark://add?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dx'), 'ymark');
+    assert.equal(externalAppScheme('MAILTO:a@b.c'), 'mailto');
+    for (const u of ['https://a.b/c', 'http://a.b', 'about:blank', 'blob:https://a.b/1', 'file:///C:/x', 'javascript:void 0', '', undefined]) {
+      assert.equal(externalAppScheme(u), null);
+    }
   });
 });
 
@@ -473,7 +492,7 @@ describe('WhatsApp chat with a number', () => {
 describe('ad blocker page scripts (scriptlets)', () => {
   const { guardCosmeticScripts } = require('../src/main/adblock');
 
-  function run() {
+  function run(url = 'https://www.facebook.com/') {
     const calls = { js: [], css: [] };
     const sender = {
       setMaxListeners: () => {}, getMaxListeners: () => 10,
@@ -490,13 +509,18 @@ describe('ad blocker page scripts (scriptlets)', () => {
       },
     };
     guardCosmeticScripts(blocker);
-    return blocker.onInjectCosmeticFilters({ sender }, 'https://www.facebook.com/', undefined).then(() => calls);
+    return blocker.onInjectCosmeticFilters({ sender }, url, undefined).then(() => calls);
   }
 
   test('page scripts are not run in pages, but ad boxes are still hidden with CSS', async () => {
     const calls = await run();
     assert.equal(calls.js.length, 0);
     assert.deepEqual(calls.css, ['.ad{display:none}']);
+  });
+  test('page scripts run on YouTube only (its video ads need them)', async () => {
+    assert.equal((await run('https://www.youtube.com/watch?v=x')).js.length, 2);
+    assert.equal((await run('https://youtube.com.evil.example/')).js.length, 0);
+    assert.equal((await run('not a url')).js.length, 0);
   });
 });
 

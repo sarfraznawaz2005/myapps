@@ -546,12 +546,44 @@ function setupImageZoom(initiallyOn) {
   });
 }
 
+// Userscripts: each matching one gets its own top-level executeJavaScript
+// call rather than being eval()'d from inside boot.source — a strict
+// page CSP (Gmail, ChatGPT) blocks eval/Function called from a script
+// already running in the page, but not this kind of external injection.
+// Top frame only — subframes get this whole preload too (needed so the
+// expert rule engine can reach a site's own iframes), but a userscript
+// should run once per page, not once per ad/embed iframe on it.
+function runUserscripts(list) {
+  const scripts = (window === window.top && list) || [];
+  const currentUrl = location.href;
+  for (const s of scripts) {
+    if (!userscriptMatchesUrl(currentUrl, s.matches)) continue;
+    const label = JSON.stringify(`[My Apps userscript] "${s.name || 'Untitled'}" failed:`);
+    const wrapped = `(function(){
+      function __run(){
+        try {
+${s.code}
+        } catch (e) {
+          console.error(${label}, e);
+        }
+      }
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', __run);
+      } else {
+        __run();
+      }
+    })();`;
+    webFrame.executeJavaScript(wrapped).catch(() => {});
+  }
+}
+
 // Popup windows (target=_blank, window.open) are not saved links. They get
-// the password manager only: no badge, no expert rules, no userscripts.
+// the password manager and userscripts: no badge, no expert rules.
 if (!linkId && process.argv.includes('--myapps-popup')) {
-  const boot = ipcRenderer.sendSync('link:bootstrap', 'popup') || {};
+  const boot = ipcRenderer.sendSync('link:bootstrap', 'popup', { top: window === window.top }) || {};
   const cfg = boot.config || {};
   setupPasswordManager(!!cfg.passwordManager, !!cfg.revealPassword);
+  runUserscripts(cfg.userscripts);
 }
 
 if (linkId) {
@@ -609,32 +641,5 @@ if (linkId) {
     webFrame.executeJavaScript(boot.whatsappSource).catch(() => {});
   }
 
-  // Userscripts: each matching one gets its own top-level executeJavaScript
-  // call rather than being eval()'d from inside boot.source — a strict
-  // page CSP (Gmail, ChatGPT) blocks eval/Function called from a script
-  // already running in the page, but not this kind of external injection.
-  // Top frame only — subframes get this whole preload too (needed so the
-  // expert rule engine can reach a site's own iframes), but a userscript
-  // should run once per page, not once per ad/embed iframe on it.
-  const scripts = (window === window.top && boot.config && boot.config.userscripts) || [];
-  const currentUrl = location.href;
-  for (const s of scripts) {
-    if (!userscriptMatchesUrl(currentUrl, s.matches)) continue;
-    const label = JSON.stringify(`[My Apps userscript] "${s.name || 'Untitled'}" failed:`);
-    const wrapped = `(function(){
-      function __run(){
-        try {
-${s.code}
-        } catch (e) {
-          console.error(${label}, e);
-        }
-      }
-      if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', __run);
-      } else {
-        __run();
-      }
-    })();`;
-    webFrame.executeJavaScript(wrapped).catch(() => {});
-  }
+  runUserscripts(boot.config && boot.config.userscripts);
 }

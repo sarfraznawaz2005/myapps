@@ -577,6 +577,30 @@ ${s.code}
   }
 }
 
+// Sign-in pages (Google, ...) make a "conditional" passkey request on load, which
+// Chrome only shows as quiet autofill. Electron has no such UI, so Windows opens
+// its "Choose a passkey" dialog unasked. Leave those requests pending until the
+// page aborts them, as when no passkey is picked. Requests the user starts
+// ("Use a passkey") are not conditional and still work.
+function blockAutomaticPasskeyPrompt() {
+  webFrame.executeJavaScript(`(function(){
+    if (!window.CredentialsContainer || !window.PublicKeyCredential) return;
+    var nativeGet = CredentialsContainer.prototype.get;
+    CredentialsContainer.prototype.get = function get(options) {
+      if (!options || options.mediation !== 'conditional') return nativeGet.apply(this, arguments);
+      var signal = options.signal;
+      return new Promise(function (_resolve, reject) {
+        if (!signal) return;
+        if (signal.aborted) { reject(signal.reason); return; }
+        signal.addEventListener('abort', function () { reject(signal.reason); }, { once: true });
+      });
+    };
+    PublicKeyCredential.isConditionalMediationAvailable = function () { return Promise.resolve(false); };
+  })();`).catch(() => {});
+}
+
+if (linkId || process.argv.includes('--myapps-popup')) blockAutomaticPasskeyPrompt();
+
 // Popup windows (target=_blank, window.open) are not saved links. They get
 // the password manager and userscripts: no badge, no expert rules.
 if (!linkId && process.argv.includes('--myapps-popup')) {

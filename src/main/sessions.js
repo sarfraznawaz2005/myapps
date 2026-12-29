@@ -98,6 +98,9 @@ function getLinkSession(link, store) {
       if (permission === 'clipboard-sanitized-write') return true;
       if (permission === 'media') return !!liveLink().navigation.allowMedia;
       if (permission === 'geolocation') return !!liveLink().navigation.allowLocation;
+      // Must match the request handler above: Electron consults this check for a
+      // picked file/folder, and answering false makes the picker fail silently.
+      if (permission === 'fileSystem') return true;
       return false;
     });
   } else {

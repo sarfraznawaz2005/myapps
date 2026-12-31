@@ -291,6 +291,11 @@ every time the app starts (`src/main/startupCommands.js`, fire-and-forget
 `child_process.spawn`). Meant for starting something My Apps then points a
 link at — e.g. a locally-hosted webmail client.
 
+When Windows starts the app at sign-in (`--hidden`), these commands and all
+pages wait 30 seconds, then the "Open on startup" links load one at a time
+(`src/main/startupDelay.js`). Opening the window earlier runs the commands and
+loads the last used link at once. A normal start has no wait.
+
 ## Hibernation
 
 Hibernating fully closes the link's renderer (`removeChildView` +

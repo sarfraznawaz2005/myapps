@@ -19,6 +19,7 @@ const proxy = require('./proxy');
 const downloads = require('./downloads');
 const pageOutput = require('./pageOutput');
 const storageCleanup = require('./storageCleanup');
+const { loadOneByOne } = require('./startupDelay');
 const { hostOf } = require('./viewManager');
 const { applyTitleBarTheme } = require('./window');
 
@@ -882,6 +883,20 @@ function initIpc(ctx) {
   function startWorkspace() {
     ctx.workspaceStarted = true;
     const { links } = store.getState();
+    const delay = ctx.startupDelay;
+    if (delay && delay.isDelayed) {
+      // Started by Windows: the last link opens with the window (or after the
+      // wait), the others after the wait, one at a time.
+      delay.whenOpened(() => { if (!viewManager.getActiveId()) activateStartupLink(); });
+      delay.whenDone(() => loadOneByOne({
+        viewManager,
+        ids: links.filter((l) => l.openOnStartup).map((l) => l.id),
+        shouldLoad: (id) => store.getState().links.some((l) => l.id === id && l.enabled && l.openOnStartup),
+        isCancelled: () => !!delay.cancelled,
+      }));
+      recomputeAggregate(ctx);
+      return;
+    }
     activateStartupLink();
     // Pre-load the rest of "open on startup" links in the background — this
     // only loads their view (so they're instant when clicked), it does not

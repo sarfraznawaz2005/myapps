@@ -23,6 +23,7 @@ const { OfflineIndicator } = require('./src/main/offlineIndicator');
 const { initIpc, recomputeAggregate } = require('./src/main/ipc');
 const { startDevReload } = require('./src/main/devReload');
 const { runStartupCommands } = require('./src/main/startupCommands');
+const { StartupDelay, SIGN_IN_DELAY_MS } = require('./src/main/startupDelay');
 const { applyDnsSettings } = require('./src/main/dns');
 const downloads = require('./src/main/downloads');
 const { startUpdateChecks, stopUpdateChecks } = require('./src/main/updater');
@@ -150,7 +151,12 @@ if (!gotLock) {
 
     applyDnsSettings(store.getState().settings);
 
-    runStartupCommands(store);
+    // Started by Windows at sign-in: the pages and startup commands wait a little,
+    // or until the user opens the window (see startupDelay.js).
+    const startHidden = autolaunch.wasLaunchedHidden();
+    const startupDelay = new StartupDelay(startHidden ? SIGN_IN_DELAY_MS : 0);
+    ctx.startupDelay = startupDelay;
+    startupDelay.whenOpened(() => runStartupCommands(store));
 
     // Created before the window so a saved lock password hides the shell from
     // the very first paint.
@@ -161,7 +167,6 @@ if (!gotLock) {
     ctx.appLock = appLock;
     appLock.startIdleWatch();
 
-    const startHidden = autolaunch.wasLaunchedHidden();
     const mainWindow = createMainWindow({ store, startHidden, startLocked: appLock.isLocked() });
     ctx.mainWindow = mainWindow;
     ctx.showAppWindow = showAppWindow;
@@ -233,6 +238,7 @@ if (!gotLock) {
     });
 
     mainWindow.on('show', () => hibernationController.onWindowShow());
+    mainWindow.on('show', () => startupDelay.open());
     // Windows can drop the taskbar badge of a hidden window: draw it again.
     mainWindow.on('show', () => recomputeAggregate(ctx));
 
@@ -331,6 +337,7 @@ if (!gotLock) {
 
     app.on('before-quit', () => {
       ctx.isQuitting = true;
+      startupDelay.cancel();
       globalShortcut.unregisterAll();
       viewManager.destroyAll();
       appLock.stopIdleWatch();

@@ -7,6 +7,7 @@ const { getLinkSession } = require('./sessions');
 const { matchChromeVersion } = require('./userAgent');
 const { proxyReady } = require('./proxy');
 const { isDnsSettling } = require('./dns');
+const { browserUrlFor } = require('./externalLinks');
 const { attachEditContextMenu, wirePopupSessions } = require('./editContextMenu');
 const { TOOLBAR_HEIGHT, SIDEBAR_COLLAPSED_WIDTH } = require('./constants');
 const { applyTitleBarTheme } = require('./window');
@@ -355,7 +356,7 @@ class ViewManager extends EventEmitter {
       // Same-site popups (OAuth etc.) must keep this link's own session.
       if (sameSite(url, link.url)) return null;
       return this._sessionForUrl(url);
-    });
+    }, (url) => browserUrlFor(this._link(id) || link, url));
 
     // Same stuck-input class as the notification-toast case above: an OAuth
     // popup closing and returning focus to the main window doesn't always

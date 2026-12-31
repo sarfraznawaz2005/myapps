@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { CH } = require('./constants');
+const { unwrap } = require('./externalLinks');
 
 // Popup windows get the password-manager part of the link preload, so
 // "Save password?" and autofill work there too.
@@ -160,13 +161,24 @@ async function openInExternalApp(url, scheme, parent) {
 // every popup is allowed.
 // `resolveSession(url)` may return a different session (the one of a saved
 // link that owns that site) or null to keep `ses`.
-function wirePopupSessions(webContents, ses, mainWindow, shouldAllow = () => true, resolveSession = () => null) {
+// `toBrowser(url)` returns the address to open in the default browser instead
+// of a window here, or null (see externalLinks.js).
+function wirePopupSessions(webContents, ses, mainWindow, shouldAllow = () => true, resolveSession = () => null, toBrowser = () => null) {
+  let scripted = false; // the window being opened is a sized popup, e.g. a login
   webContents.setWindowOpenHandler((details) => {
     const { url } = details;
     // Without this the app link opens an empty window and its app never starts.
     const scheme = externalAppScheme(url);
     if (scheme) {
       openInExternalApp(url, scheme, BrowserWindow.fromWebContents(webContents) || mainWindow);
+      return { action: 'deny' };
+    }
+    // A page waits for a sized popup (login, share) or a form result to report
+    // back, so those stay here.
+    scripted = !!details.postBody || (details.disposition === 'new-window' && !!details.features);
+    const outside = scripted ? null : toBrowser(url);
+    if (outside) {
+      shell.openExternal(outside).catch(() => {});
       return { action: 'deny' };
     }
     if (!shouldAllow(url, details)) return { action: 'deny' };
@@ -180,21 +192,33 @@ function wirePopupSessions(webContents, ses, mainWindow, shouldAllow = () => tru
     };
   });
   webContents.on('did-create-window', (childWindow) => {
+    const mayLeave = !scripted;
     matchSessionUserAgent(childWindow.webContents);
     attachEditContextMenu(childWindow.webContents, { withPageControls: true, mainWindow });
     // Use the session the window really got, so deeper popups keep it.
-    wirePopupSessions(childWindow.webContents, childWindow.webContents.session, mainWindow, shouldAllow, resolveSession);
+    wirePopupSessions(childWindow.webContents, childWindow.webContents.session, mainWindow, shouldAllow, resolveSession, toBrowser);
 
     // A popup often starts on a redirector (about:blank, tiktok.com/link/...)
     // and only then lands on the real site. A window's session cannot change
     // after it exists, so when it heads to a site owned by another saved
     // link, reopen that URL in a fresh window on that link's session.
     const wc = childWindow.webContents;
+    // The same start can lead to an unrelated site: until a real page has shown,
+    // send that to the default browser too.
+    let landed = false;
+    wc.on('did-navigate', (_e, pageUrl) => { if (/^https?:/i.test(pageUrl) && !unwrap(pageUrl)) landed = true; });
     const reroute = (event, navUrl) => {
+      const outside = mayLeave && !landed && event.isMainFrame !== false ? toBrowser(navUrl) : null;
+      if (outside) {
+        event.preventDefault();
+        shell.openExternal(outside).catch(() => {});
+        if (!childWindow.isDestroyed()) childWindow.close();
+        return;
+      }
       const target = resolveSession(navUrl);
       if (!target || target === wc.session) return;
       event.preventDefault();
-      openWindowOnSession(target, navUrl, wc.getURL(), mainWindow, shouldAllow, resolveSession);
+      openWindowOnSession(target, navUrl, wc.getURL(), mainWindow, shouldAllow, resolveSession, toBrowser);
       if (!childWindow.isDestroyed()) childWindow.close();
     };
     wc.on('will-redirect', (event, navUrl) => reroute(event, navUrl || event.url));
@@ -222,7 +246,7 @@ function matchSessionUserAgent(wc) {
   } catch (_e) { /* protocol busy: the page keeps the fallback user-agent */ }
 }
 
-function openWindowOnSession(ses, url, referrer, mainWindow, shouldAllow, resolveSession) {
+function openWindowOnSession(ses, url, referrer, mainWindow, shouldAllow, resolveSession, toBrowser) {
   const child = new BrowserWindow({
     width: 1100,
     height: 800,
@@ -232,7 +256,7 @@ function openWindowOnSession(ses, url, referrer, mainWindow, shouldAllow, resolv
     webPreferences: popupWebPreferences(ses),
   });
   attachEditContextMenu(child.webContents, { withPageControls: true, mainWindow });
-  wirePopupSessions(child.webContents, ses, mainWindow, shouldAllow, resolveSession);
+  wirePopupSessions(child.webContents, ses, mainWindow, shouldAllow, resolveSession, toBrowser);
   child.loadURL(url, referrer && referrer !== 'about:blank' ? { httpReferrer: referrer } : undefined);
 }
 

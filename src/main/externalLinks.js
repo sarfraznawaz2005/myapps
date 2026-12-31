@@ -17,6 +17,12 @@ const LOGIN_HOSTS = [
   'appleid.apple.com', 'auth.openai.com',
 ];
 
+// Other addresses of a site: they redirect to it.
+const ALIASES = {
+  'youtu.be': 'youtube.com', 'fb.watch': 'facebook.com', 'fb.com': 'facebook.com', 'fb.me': 'facebook.com',
+  'twitter.com': 'x.com', 'instagr.am': 'instagram.com',
+};
+
 function parseWeb(url) {
   try {
     const u = new URL(url);
@@ -45,14 +51,28 @@ function siteOf(hostname) {
 
 const hostIn = (host, list) => list.some((h) => host === h || host.endsWith(`.${h}`));
 
+// True when `target` (a URL object) is on the site of a link the user added: the
+// same host or one below it. google.com is not part of a saved mail.google.com.
+// The port counts too, as localhost:3000 and localhost:4173 are different apps.
+function isAddedSite(target, links) {
+  const bare = target.hostname.replace(/^www\./, '');
+  const host = ALIASES[bare] || bare;
+  return links.some((l) => {
+    const u = parseWeb(l.url);
+    return !!u && u.port === target.port && hostIn(host, [u.hostname.replace(/^www\./, '')]);
+  });
+}
+
 // The address to open in the default browser, or null when it stays in the app.
-function browserUrlFor(link, url) {
+// `links`: every saved link. Their sites stay in the app, whatever the setting.
+function browserUrlFor(link, url, links = []) {
   const nav = (link && link.navigation) || {};
   if (!nav.openExternal) return null;
   const target = parseWeb(unwrap(url) || url);
   const home = parseWeb(link.url);
   if (!target || !home) return null;
   if (siteOf(target.hostname) === siteOf(home.hostname)) return null;
+  if (isAddedSite(target, links)) return null;
   if (hostIn(target.hostname, LOGIN_HOSTS) || hostIn(target.hostname, nav.allowedPopupHosts || [])) return null;
   return target.href;
 }

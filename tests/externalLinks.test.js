@@ -29,6 +29,21 @@ test('same site, sign-in pages, allowed hosts and non-web addresses stay in the 
   assert.equal(browserUrlFor(link('http://localhost:3000/'), 'http://localhost:4000/'), null);
 });
 
+test('sites of links the user added stay in the app', () => {
+  const wa = link('https://web.whatsapp.com/');
+  const links = [wa, fb, link('https://mail.google.com/'), link('https://www.youtube.com/'), link('https://x.com/'), link('http://localhost:4173/')];
+  const go = (url) => browserUrlFor(wa, url, links);
+  assert.equal(go('https://www.facebook.com/share/v/1cJGypo69y/'), null);
+  assert.equal(go('https://m.facebook.com/x'), null);
+  assert.equal(go('https://youtu.be/abc'), null);
+  assert.equal(go('https://twitter.com/a/status/1'), null);
+  assert.equal(go('http://localhost:4173/a'), null);
+  assert.equal(go('http://localhost:3000/'), 'http://localhost:3000/');
+  assert.equal(go('https://www.google.com/search?q=a'), 'https://www.google.com/search?q=a');
+  assert.equal(go('https://notfacebook.com/'), 'https://notfacebook.com/');
+  assert.equal(go('https://facebook.com.example.com/'), 'https://facebook.com.example.com/');
+});
+
 test('siteOf', () => {
   assert.equal(siteOf('www.bbc.co.uk'), 'bbc.co.uk');
   assert.equal(siteOf('m.facebook.com'), 'facebook.com');

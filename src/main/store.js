@@ -373,6 +373,7 @@ class Store {
     if (['never', 'idle', 'manual'].includes(defPolicy)) base.hibernate.policy = defPolicy;
     // "Keep awake" wins over the idle timer, so an idle link must start without it.
     base.hibernate.keepAwake = base.hibernate.policy !== 'idle';
+    base.navigation.openExternal = !!this.state.settings.openExternalLinksInBrowser;
     const merged = deepMerge(base, data || {});
     const groupId = merged.groupId || null;
     const order = this.state.links.filter((l) => l.groupId === groupId).length;

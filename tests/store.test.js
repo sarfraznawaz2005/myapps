@@ -62,6 +62,17 @@ describe('Store settings + defaults', () => {
     assert.equal(s.createLink({ name: 'B', url: 'https://b.com', hibernate: { policy: 'never' } }).hibernate.policy, 'never');
   });
 
+  test('the default for unrelated links applies to new links only, unless the caller sets one', () => {
+    const s = new Store();
+    s.load();
+    const on = s.createLink({ name: 'A', url: 'https://a.com' });
+    assert.equal(on.navigation.openExternal, true);
+    assert.equal(s.createLink({ name: 'B', url: 'https://b.com', navigation: { openExternal: false } }).navigation.openExternal, false);
+    s.updateSettings({ openExternalLinksInBrowser: false });
+    assert.equal(s.createLink({ name: 'C', url: 'https://c.com' }).navigation.openExternal, false);
+    assert.equal(s.getState().links.find((l) => l.id === on.id).navigation.openExternal, true);
+  });
+
   test('migration 1 -> 2 makes old idle+keepAwake links manual, leaves deliberate choices alone', () => {
     const base = { url: 'https://x.com', partition: 'persist:link-x' };
     fs.writeFileSync(path.join(stub.userData, 'store.json'), JSON.stringify({

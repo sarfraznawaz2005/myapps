@@ -42,7 +42,8 @@ function defaultDraft() {
     keepPlaying: false,
     openOnStartup: false,
     notifications: { enabled: true, sound: true, synthesize: 'auto' },
-    navigation: { openExternal: false, openInline: false, allowMedia: false, mediaDecided: false, allowLocation: false, locationDecided: false, blockAds: true, allowedPopupHosts: [] },
+    // openExternal: new links follow Settings > General.
+    navigation: { openExternal: !!getState().settings.openExternalLinksInBrowser, openInline: false, allowMedia: false, mediaDecided: false, allowLocation: false, locationDecided: false, blockAds: true, allowedPopupHosts: [] },
     unread: {
       enabled: true,
       title: { mode: 'auto', regex: null },

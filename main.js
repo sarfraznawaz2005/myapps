@@ -22,6 +22,7 @@ const { SwitcherOverlay } = require('./src/main/switcherOverlay');
 const { OfflineIndicator } = require('./src/main/offlineIndicator');
 const { initIpc, recomputeAggregate } = require('./src/main/ipc');
 const { startDevReload } = require('./src/main/devReload');
+const { keepStartMenuClean } = require('./src/main/devStartMenu');
 const { runStartupCommands } = require('./src/main/startupCommands');
 const { StartupDelay, SIGN_IN_DELAY_MS } = require('./src/main/startupDelay');
 const { applyDnsSettings } = require('./src/main/dns');
@@ -36,7 +37,8 @@ const { removePending } = require('./src/main/storageCleanup');
 // Dev runs (npm start) get their own ID: Windows ties the toast name/icon and the
 // taskbar icon to this ID, and a dev run would otherwise register it as "Electron"
 // and hijack the installed/unpacked app's identity.
-app.setAppUserModelId(app.isPackaged ? APP_ID : `${APP_ID}.dev`);
+const APP_USER_MODEL_ID = app.isPackaged ? APP_ID : `${APP_ID}.dev`;
+app.setAppUserModelId(APP_USER_MODEL_ID);
 // Popups (window.open) report this user-agent, not their session's one, so
 // it must not say "Electron/" either: Snapchat, Google etc. block that.
 app.userAgentFallback = app.userAgentFallback
@@ -134,6 +136,7 @@ if (!gotLock) {
   nativeTheme.themeSource = 'light';
 
   app.whenReady().then(() => {
+    keepStartMenuClean(APP_USER_MODEL_ID);
     const store = new Store();
     require('./src/main/editContextMenu').initExternalApps(store);
     store.load();

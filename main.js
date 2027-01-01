@@ -156,7 +156,7 @@ if (!gotLock) {
     const startHidden = autolaunch.wasLaunchedHidden();
     const startupDelay = new StartupDelay(startHidden ? SIGN_IN_DELAY_MS : 0);
     ctx.startupDelay = startupDelay;
-    startupDelay.whenOpened(() => runStartupCommands(store));
+    startupDelay.whenReady(() => runStartupCommands(store));
 
     // Created before the window so a saved lock password hides the shell from
     // the very first paint.
